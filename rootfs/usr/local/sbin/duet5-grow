@@ -1,0 +1,9 @@
+#!/bin/bash
+# Makes the root partition (3) fill the drive, then grows btrfs while mounted.
+set -euo pipefail
+P=$(findmnt -nro SOURCE / | sed 's/\[.*//'); N=$(lsblk -ndo PARTN "$P"); D=/dev/$(lsblk -ndo PKNAME "$P")
+[ "$N" = 3 ] || { echo "root is not partition 3, leaving it alone"; exit 1; }
+S=$(cat "/sys/class/block/${P#/dev/}/start"); G=$(sgdisk -i 3 "$D" | awk '/unique GUID/{print $4}')
+sgdisk -e "$D" >/dev/null || true
+sgdisk -a 8 -d 3 -n "3:$S:0" -t 3:8300 -c 3:duet5-root -u "3:$G" "$D" >/dev/null || true
+partx -u --nr 3 "$D"; btrfs filesystem resize max /; rm -f /etc/duet5-firstboot

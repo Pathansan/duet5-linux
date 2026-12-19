@@ -1,0 +1,3 @@
+[Compositing]
+# fullscreen games show a black picture with Mesa 26.3 if KWin suspends compositing
+WindowsBlockCompositing=false

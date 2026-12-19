@@ -1,6 +1,6 @@
 #!/bin/bash
-# Usage: sudo ./30-kernel-update.sh KERNEL.tar.gz test   add a kernel and boot it ONCE from slot B
-#        sudo ./30-kernel-update.sh KERNEL.tar.gz keep   after a good test: make slot B the default
+# Usage: sudo duet5-kernel-update KERNEL.tar.gz test   add a kernel and boot it ONCE from slot B
+#        sudo duet5-kernel-update KERNEL.tar.gz keep   after a good test: make slot B the default
 # Slot A is never written, so holding the power button always leads back to the old kernel.
 set -euo pipefail
 stop(){ echo "STOP: $*"; exit 1; }

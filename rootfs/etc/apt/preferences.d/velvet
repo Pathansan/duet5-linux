@@ -1,0 +1,7 @@
+Package: *
+Pin: origin repo.velvet-os.org
+Pin-Priority: -1
+
+Package: velvet-tools
+Pin: origin repo.velvet-os.org
+Pin-Priority: 500

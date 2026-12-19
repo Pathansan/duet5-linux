@@ -1,0 +1,36 @@
+#!/bin/bash
+# Copies the running USB/SD system to the Duet 5's internal drive. ERASES the internal drive, including ChromeOS.
+set -euo pipefail
+K=$(uname -r); M=/mnt/target; stop(){ echo "STOP: $*" >&2; exit 1; }
+[ "$EUID" = 0 ] || stop "run: sudo duet5-install"
+grep -qi homestar /proc/device-tree/compatible || stop "this is not a Duet 5 (homestar)"
+R0=$(findmnt -nro SOURCE / | sed 's/\[.*//'); SRC=/dev/$(lsblk -ndo PKNAME "$R0")
+T=; for d in /dev/mmcblk?; do if [ -b "${d}boot0" ]; then T=$d; fi; done; [ -n "$T" ] || stop "internal drive not found"
+[ "$SRC" != "$T" ] || stop "already running from the internal drive"
+[ -z "$(lsblk -nro MOUNTPOINTS "$T" | tr -d '\n')" ] || stop "the internal drive is in use, unmount it first"
+for c in cgpt sgdisk rsync mkfs.btrfs vtbuild partprobe wipefs; do command -v $c >/dev/null || stop "missing $c"; done
+[ -f "/boot/Image-$K" ] || stop "kernel files for $K are missing in /boot"
+cat /sys/class/power_supply/CROS_USBPD_CHARGER*/online 2>/dev/null | grep -q 1 || stop "connect the charger first"
+USED=$(df --output=used -BM / | tail -1 | tr -dc 0-9); SIZE=$(($(blockdev --getsize64 "$T")/1000000))
+[ $((USED+6000)) -lt "$SIZE" ] || stop "not enough space on the internal drive"
+echo "This copies ${USED} MB from $SRC to $T ($((SIZE/1000)) GB)."
+echo "EVERYTHING on the internal drive will be erased, including ChromeOS and its files."
+read -rp 'Type ERASE to continue: ' A; [ "$A" = ERASE ] || stop "nothing was changed"
+echo "== partitions"; wipefs -aq "$T"; sgdisk -Z "$T" >/dev/null; cgpt create "$T"
+cgpt add -i 1 -t kernel -b 8192 -s 262144 -l KernelA -S 0 -T 0 -P 0 "$T"
+cgpt add -i 2 -t kernel -b 270336 -s 262144 -l KernelB -S 0 -T 0 -P 0 "$T"
+sgdisk -n 3:532480:0 -t 3:8300 -c 3:duet5-root "$T" >/dev/null; partprobe "$T"; udevadm settle; sleep 2
+umount "${T}p3" 2>/dev/null || true; mkfs.btrfs -qf -L duet5 "${T}p3"; mkdir -p $M; mount -o compress=zstd:1,noatime "${T}p3" $M
+trap 'umount -R $M 2>/dev/null || umount -Rl $M' EXIT
+echo "== copying, this takes a while"
+rsync -aHAXx --exclude='/tmp/*' --exclude='/var/tmp/*' --exclude='/mnt/*' --exclude='/media/*' --exclude='/swap' --exclude='/home/*/.cache/*' / $M/ || { r=$?; [ $r = 24 ] || stop "copy failed ($r)"; }
+mkdir -p $M/{dev,proc,sys,run,tmp,mnt,media,var/tmp}; chmod 1777 $M/tmp $M/var/tmp; rm -f $M/etc/duet5-firstboot
+btrfs subvolume create $M/swap >/dev/null; btrfs filesystem mkswapfile --size 4g $M/swap/swapfile >/dev/null
+U=$(blkid -s UUID -o value "${T}p3"); printf 'UUID=%s / btrfs compress=zstd:1,noatime 0 0\n/swap/swapfile none swap defaults,pri=10 0 0\n' "$U" > $M/etc/fstab
+echo "== kernel"; for d in dev proc sys run; do mount --rbind /$d $M/$d; mount --make-rslave $M/$d; done
+chroot $M /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin CUSTOM_ROOT_PARAMETER="root=UUID=$U" CUSTOM_SUFFIX=-main NO_FLASH=1 vtbuild "$K" </dev/null >/var/tmp/vtbuild.log 2>&1 || { tail -20 /var/tmp/vtbuild.log; stop "packing the kernel failed"; }
+I=$M/boot/vmlinux.kpart-initrd-$K-main; Z=$(stat -c %s "$I"); [ "$Z" -le 134217728 ] || stop "kernel image too big"
+for p in 1 2; do dd if="$I" of="${T}p$p" bs=4M conv=fsync status=none; cmp -n "$Z" "$I" "${T}p$p"; vbutil_kernel --verify "${T}p$p" --verbose | grep -q "root=UUID=$U" || stop "kernel slot $p is wrong"; done
+sync; btrfs scrub start -B "${T}p3" | grep -iE 'status|error'
+cgpt add -i 1 -S 1 -T 2 -P 10 "$T"; cgpt add -i 2 -S 1 -T 2 -P 5 "$T"
+echo; echo "INSTALLED. Shut down, remove the USB drive, start again and press Ctrl+D."

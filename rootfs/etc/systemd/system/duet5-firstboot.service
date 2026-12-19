@@ -1,0 +1,9 @@
+[Unit]
+Description=Grow the root filesystem on first start
+ConditionPathExists=/etc/duet5-firstboot
+After=local-fs.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/duet5-grow
+[Install]
+WantedBy=multi-user.target

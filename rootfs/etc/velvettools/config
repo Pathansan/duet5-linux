@@ -1,0 +1,4 @@
+flash=manual
+main_part=auto
+test_part=auto
+init_gen_hook=n

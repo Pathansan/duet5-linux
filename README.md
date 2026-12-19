@@ -1,23 +1,156 @@
-# Debian 13 + KDE Plasma for the Lenovo Chromebook Duet 5 (homestar, SC7180)
+# Debian for the Lenovo Chromebook Duet 5
 
-Slim Debian 13 "trixie" with Plasma 6, a newer kernel and working Steam (ARM64).
-Made and used on a **homestar rev3, 4 GB RAM**. Based on the hardware work of [Velvet OS](https://github.com/velvet-os).
+A slim **Debian 13 (trixie) with KDE Plasma 6**, Linux 7.3.9 and a working Steam setup for the
+**Lenovo Chromebook Duet 5** (board name *homestar*, Snapdragon 7c Gen 2 / SC7180).
 
-## What is here
+> This project builds on **[Velvet OS](https://github.com/velvet-os)**, which did the hard work of getting
+> Debian running on these devices. See [Credits](#credits).
 
-| Folder | Contents |
+**Unofficial and without warranty.** Not connected to Debian, Lenovo, Google, Valve or Velvet OS.
+Installing to the internal drive **erases ChromeOS and all your files**. Try it from USB first.
+
+## What works
+
+| | |
 |---|---|
-| `kernel/` | Linux 7.3.9 patch (BORE scheduler, quieter battery log), config and build files |
-| `mesa/` | Build files for the Mesa 26.3.2 Vulkan driver (Turnip only) |
-| `steam/` | Steam launcher with the two graphics fixes below |
-| `audio/` | Speaker/microphone profile for homestar, from Velvet OS |
-| `install/` | Scripts that build the system on a USB drive, install it, and update the kernel |
+| Wi-Fi, Bluetooth, touchscreen, keyboard, trackpad, speakers, GPU | working |
+| Steam (ARM64) with Proton 11, tested with Megabonk | working |
+| Sleep | not tested |
+| Cameras, headset microphone, video output over USB-C | not tested |
 
-The compiled kernel and driver are attached to the release.
+Made and used on one homestar rev3 with 4 GB RAM. Other Duet 5 models should work but have not been tried.
+Other Chromebooks are **not** supported, not even the Duet 3.
 
-## Megabonk / DXVK on the Adreno 618
+## Install
 
-Measured on the game's main menu at 1280x720 without vsync:
+You need a USB drive (8 GB or more, it will be erased) and a backup of anything you want to keep.
+
+### 1. Turn on developer mode (erases local ChromeOS data)
+
+1. With the tablet on, hold **Power + Volume Up + Volume Down** for 10 seconds until the recovery screen shows.
+   With the keyboard attached, **Esc + Refresh + Power** does the same.
+2. Press **Ctrl + D** (or both volume buttons without a keyboard) and confirm.
+3. Wait until ChromeOS starts again. This can take 10 minutes.
+
+### 2. Allow starting from USB
+
+On the ChromeOS login screen press **Ctrl + Alt + F2** (the → key), log in as `root` and run:
+
+```
+crossystem dev_boot_usb=1 dev_boot_signed_only=0
+```
+
+### 3. Write the image to the USB drive
+
+Download `duet5-debian13.img.xz` from [Releases](../../releases) and write it with
+[balenaEtcher](https://etcher.balena.io). On Linux you can use the terminal instead:
+
+```
+sha256sum -c SHA256SUMS
+lsblk -d -o NAME,SIZE,MODEL,TRAN
+```
+
+Find your USB drive in that list, then replace `sdX` with its name. **The wrong name erases the wrong drive.**
+
+```
+xzcat duet5-debian13.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
+```
+
+### 4. Start from USB
+
+Plug the drive in, restart, and press **Ctrl + U** on the developer screen.
+If it seems stuck at the start, unplug the drive and plug it back in once.
+
+Log in as **`duet`** with the password **`duet`**. Change it first, in Konsole:
+
+```
+passwd
+```
+
+Set your time zone too (example: Toronto):
+
+```
+sudo timedatectl set-timezone America/Toronto
+```
+
+### 5. Install to the internal drive (optional, erases it)
+
+Connect the charger, then:
+
+```
+sudo duet5-install
+```
+
+It explains what it will do and only starts after you type `ERASE`. Your account and settings are copied along.
+When it finishes, shut down, remove the USB drive, start again and press **Ctrl + D**.
+
+### 6. Steam (optional)
+
+```
+duet5-install-steam
+```
+
+This downloads Steam from Valve's servers. Then open **Steam (ARM64)** from the app menu.
+For Windows games choose *Proton 11.0 (ARM64)* under Properties > Compatibility.
+
+## Going back to ChromeOS
+
+Make a recovery drive with Google's [Chromebook Recovery Utility](https://support.google.com/chromebook/answer/1080595),
+open the recovery screen as in step 1 and plug it in. That erases Debian.
+
+Do not press Space or Enter on the developer screen: it can turn developer mode off, and Debian will not start until you turn it on again.
+
+## Updating
+
+Debian packages update through Discover or `sudo apt update && sudo apt full-upgrade`. The kernel does not update by itself:
+
+```
+sudo duet5-kernel-update 7.3.9-duet5-bore.tar.gz test
+```
+
+Restart and try it. If it works:
+
+```
+sudo duet5-kernel-update 7.3.9-duet5-bore.tar.gz keep
+```
+
+If it does not start, hold the power button until the tablet turns off and start again: it returns to the old kernel.
+
+## Build the image yourself
+
+On GitHub: fork this repository, copy the files of release `v1` into a release `v1` of your fork, and run the **Build image** workflow.
+
+On any arm64 Debian or Ubuntu machine:
+
+```
+sudo apt install git curl debootstrap debian-archive-keyring cgpt gdisk btrfs-progs vboot-kernel-utils
+git clone https://github.com/Pathansan/duet5-linux && cd duet5-linux
+curl -LO https://github.com/Pathansan/duet5-linux/releases/download/v1/7.3.9-duet5-bore.tar.gz
+curl -LO https://github.com/Pathansan/duet5-linux/releases/download/v1/libvulkan_freedreno-26.3.2-arm64.so
+sudo bash image/build-image.sh 7.3.9-duet5-bore.tar.gz libvulkan_freedreno-26.3.2-arm64.so duet5.img
+```
+
+**Kernel**, on an x86 machine with podman:
+
+```
+cd kernel && podman build -t duet5-kbuild .
+curl -LO https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.9.tar.xz
+tar xf linux-7.3.9.tar.xz && mv linux-7.3.9 src
+podman run --rm -v "$PWD:/k" duet5-kbuild bash -c 'bash /k/prep.sh && bash /k/build.sh'
+```
+
+**Mesa driver**, on an x86 machine with podman:
+
+```
+cd mesa && podman build --platform linux/amd64 -t duet5-mesa .
+curl -LO https://archive.mesa3d.org/mesa-26.3.2.tar.xz
+tar xf mesa-26.3.2.tar.xz && mv mesa-26.3.2 src
+podman run --rm -v "$PWD:/m" duet5-mesa bash /m/build.sh
+```
+
+## Already running Debian or Velvet OS? The Steam fixes
+
+If DXVK games crash or run slowly on an Adreno 618, look at [`steam`](rootfs/usr/local/bin/steam). Measured in Megabonk's main menu at 1280x720, vsync off:
 
 | Mesa | `tu_override_uncached_as_cache_coherent` | Result |
 |---|---|---|
@@ -26,35 +159,21 @@ Measured on the game's main menu at 1280x720 without vsync:
 | 26.2.8, 26.3.2 | `true` (set by Proton's FEX) | 27-29 fps |
 | 26.3.2 | `false` | 38-41 fps, less steady |
 
-* **Hang:** starts with Mesa commit `13e6dfb45f0` (EARLY_Z_LATE_Z without LRZ). Worked around by `a70d2af590d`, first released in 26.2.
-* **Slowdown:** Proton 11's FEX sets `tu_override_uncached_as_cache_coherent=true`, which Mesa understands since `103887766cb`. It costs about a third of the fps here. `steam/steam` turns it off.
-* **Black picture in fullscreen:** seen on X11 when KWin suspends compositing. Fixed with `WindowsBlockCompositing=false` in `kwinrc`, at about 2% fps. The underlying cause was not found.
+* **Hang:** starts with Mesa commit `13e6dfb45f0`, worked around by `a70d2af590d` in 26.2.
+* **Slowdown:** Proton 11 turns on an option Mesa has understood since `103887766cb`. Start Steam with `tu_override_uncached_as_cache_coherent=false`.
+* **Black picture in fullscreen (X11):** set `WindowsBlockCompositing=false` under `[Compositing]` in `~/.config/kwinrc`. Costs about 2% fps. The root cause was not found.
 
-## Updating the kernel
+## Credits
 
-    sudo ./install/30-kernel-update.sh 7.3.9-duet5-bore.tar.gz test   # boots it once
-    sudo ./install/30-kernel-update.sh 7.3.9-duet5-bore.tar.gz keep   # after a good test
-
-Slot A is never written. If the test kernel fails, hold the power button and start again.
-Expects the three-partition layout made by `20-install-internal.sh`.
-
-## Building
-
-* **Kernel:** build `kernel/Containerfile`, unpack linux-7.3.9 from kernel.org to `kernel/src`, mount `kernel/` at `/k`, then run `prep.sh` and `build.sh`.
-* **Mesa:** build `mesa/Containerfile`, unpack mesa-26.3.2 to `mesa/src`, mount `mesa/` at `/m`, then run `build.sh`.
-
-## Before using the install scripts
-
-* **They erase drives.** Read them first. `10-usb-build.sh` only accepts one specific USB drive model and size; change that check for yours.
-* They run on a Duet 5 that already has Velvet OS on partition 4. They copy its firmware, modem files, Wi-Fi settings, desktop settings and Steam app. None of those are included here.
-* They expect this repository at `/home/duet/duet5`, the user name `duet`, and the kernel archive in the repository's top folder.
-* The versions here were cleaned up and updated after the real install, and **have not been run again since**.
-
-## Known gaps
-
-* Sleep has not been tested.
-* 7.3.9 prints `Mx Level 416 not found in the RPMh list` at start. No effect noticed so far.
+* **[Velvet OS](https://github.com/velvet-os)** and **[hexdump0815](https://github.com/hexdump0815)**: the original project. Device support, the base kernel configuration, the modem firmware and the Xorg settings come from [imagebuilder](https://github.com/velvet-os/imagebuilder) (GPL-3.0); kernel images are packed with [velvet-tools](https://github.com/velvet-os/velvet-tools) (MIT).
+* **homestar-audio-patch** by luk, distributed by Velvet OS: the sound profile.
+* **[BORE scheduler](https://github.com/firelzrd/bore-scheduler)** by Masahito Suzuki, and **[CachyOS](https://github.com/CachyOS)** for its kernel patch and [system settings](https://github.com/CachyOS/CachyOS-Settings).
+* **[Mesa](https://mesa3d.org)** and the Turnip/freedreno developers, the Linux kernel, Debian, KDE, and Valve's Proton.
 
 ## Licences
 
-The kernel patch is GPL-2.0 (BORE by Masahito Suzuki, CachyOS version by Peter Jung). Mesa is MIT. The audio profile belongs to its Velvet OS authors.
+Scripts and settings: GPL-3.0, see [LICENSE](LICENSE). Kernel patch: GPL-2.0. Mesa: MIT. Other software keeps its own licence.
+
+The image contains **proprietary firmware** for the Qualcomm chip. Most comes from Debian's `non-free-firmware`.
+The modem firmware that runs the Wi-Fi comes from ChromeOS by way of Velvet OS and belongs to Qualcomm; it is not covered by the licences above.
+Steam is not included.

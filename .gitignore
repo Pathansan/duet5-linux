@@ -1,5 +1,10 @@
 *.tar.gz
+*.tar.xz
 *.so
-src/
-build/
-out/
+*.img
+*.xz
+/kernel/src/
+/kernel/out/
+/mesa/src/
+/mesa/build/
+/mesa/out/

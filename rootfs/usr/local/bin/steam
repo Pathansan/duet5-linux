@@ -1,0 +1,9 @@
+#!/bin/sh
+# Steam for ARM64 on the Adreno 618
+[ -x "$HOME/.local/share/Steam/steamrtarm64/steam" ] || { [ -t 1 ] && exec duet5-install-steam; exec konsole --hold -e duet5-install-steam; }
+# Debian's Mesa 26.1 hangs the GPU with DXVK games, so games use Mesa 26.3.2.
+D=/usr/local/lib/mesa-26.3.2/freedreno.json
+[ -r "$D" ] && export VK_DRIVER_FILES="$D" VK_ICD_FILENAMES="$D"
+# Proton's x86 emulator turns this on, which cuts fps by about a third on this GPU.
+export tu_override_uncached_as_cache_coherent=false
+cd "$HOME/.local/share/Steam/steamrtarm64" && exec ./steam "$@"

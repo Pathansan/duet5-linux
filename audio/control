@@ -1,6 +1,0 @@
-Package: homestar-audio-patch
-Version: 0.1.1
-Maintainer: "luk<luk@iaml.uk>"
-Architecture: all
-Description: fixes audio issue on homestar with special ucm, conflicts with lazor ucm
-Depends: alsa-ucm-conf

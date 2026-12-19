@@ -1,0 +1,44 @@
+#!/usr/bin/python3 -I
+"""Downloads the Steam client for ARM64 from Valve and installs it for the current user."""
+import hashlib, os, re, sys, tempfile, urllib.request, zipfile
+URL = "https://client-update.steamstatic.com/"
+MANIFEST = "steam_client_publicbeta_linuxarm64"
+home = os.path.expanduser("~"); steam = os.path.join(home, ".local/share/Steam")
+if os.geteuid() == 0: sys.exit("Run this as your normal user, without sudo.")
+if os.path.exists(os.path.join(steam, "steamrtarm64/steam")): sys.exit("Steam is already installed.")
+print("Steam is proprietary software by Valve, downloaded from Valve's servers.")
+print("Its licence: https://store.steampowered.com/subscriber_agreement/")
+if input("Download about 600 MB and install it? [y/N] ").strip().lower() != "y": sys.exit("Nothing was installed.")
+text = urllib.request.urlopen(URL + MANIFEST, timeout=60).read().decode()
+items = re.findall(r'"file"\s+"([^"/]+)"\s+"size"\s+"(\d+)"\s+"sha2"\s+"([0-9a-f]{64})"', text)
+if len(items) < 10: sys.exit("Valve's file list looks different than expected, stopping.")
+os.makedirs(os.path.join(steam, "package"), exist_ok=True)
+for n, (name, size, sha) in enumerate(items, 1):
+    print(f"[{n}/{len(items)}] {name.split('.zip')[0]} ({int(size)//1000000} MB)", flush=True)
+    with tempfile.TemporaryFile(dir=steam) as f:
+        h = hashlib.sha256()
+        with urllib.request.urlopen(URL + name, timeout=60) as r:
+            while block := r.read(1 << 20): h.update(block); f.write(block)
+        if h.hexdigest() != sha: sys.exit(f"Checksum of {name} is wrong, stopping. Run this again.")
+        with zipfile.ZipFile(f) as z:
+            for i in z.infolist():
+                rel = i.filename.replace("\\", "/")
+                path = os.path.normpath(os.path.join(steam, rel))
+                if not path.startswith(steam + os.sep): sys.exit("Unsafe path in archive, stopping.")
+                if rel.endswith("/"): os.makedirs(path, exist_ok=True); continue
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                mode = i.external_attr >> 16
+                if mode & 0o170000 == 0o120000:
+                    if os.path.lexists(path): os.unlink(path)
+                    os.symlink(z.read(i).decode(), path); continue
+                with z.open(i) as s, open(path, "wb") as d:
+                    while block := s.read(1 << 20): d.write(block)
+                os.chmod(path, 0o755)  # same as Steam's own updater
+open(os.path.join(steam, "package", MANIFEST + ".manifest"), "w").write(text)
+open(os.path.join(steam, "package", "beta"), "w").write("publicbeta")
+os.makedirs(os.path.join(home, ".steam"), exist_ok=True)
+for link, target in {"steam": "", "bin32": "steamrtarm64", "bin64": "steamrtarm64", "sdkarm64": "linuxarm64"}.items():
+    p = os.path.join(home, ".steam", link)
+    if os.path.islink(p): os.unlink(p)
+    os.symlink(os.path.join(steam, target).rstrip("/"), p)
+print("\nDone. Open 'Steam (ARM64)' from the app menu.")

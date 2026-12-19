@@ -1,0 +1,27 @@
+name: Build image
+on:
+  workflow_dispatch:
+    inputs:
+      tag: {description: "Draft release to create, e.g. v2. Empty: only test the build", required: false, default: ""}
+permissions: {contents: write}
+jobs:
+  image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    env: {GH_TOKEN: "${{ github.token }}", TAG: "${{ inputs.tag }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: sudo apt-get -q update && sudo apt-get -qy install debootstrap debian-archive-keyring cgpt gdisk btrfs-progs vboot-kernel-utils xz-utils
+      - name: Kernel and driver
+        run: gh release download v1 -R "$GITHUB_REPOSITORY" -D dl
+      - name: Build
+        run: df -h . && sudo bash image/build-image.sh dl/7.3.9-duet5-bore.tar.gz dl/libvulkan_freedreno-26.3.2-arm64.so duet5-debian13.img
+      - name: Compress
+        run: |
+          sudo chown "$USER" duet5-debian13.img; xz -T0 -4 duet5-debian13.img
+          sha256sum duet5-debian13.img.xz | tee SHA256SUMS; ls -l duet5-debian13.img.xz
+          [ "$(stat -c %s duet5-debian13.img.xz)" -lt 2147483648 ]
+      - name: Draft release
+        if: inputs.tag != ''
+        run: gh release create "$TAG" duet5-debian13.img.xz SHA256SUMS -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" -t "Debian 13 image $TAG" -n "See the README for installation."
