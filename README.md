@@ -9,6 +9,8 @@ A slim **Debian 13 (trixie) with KDE Plasma 6**, Linux 7.3.9 and a working Steam
 **Unofficial and without warranty.** Not connected to Debian, Lenovo, Google, Valve or Velvet OS.
 Installing to the internal drive **erases ChromeOS and all your files**. Try it from USB first.
 
+> **Status:** the downloadable image is still being tested and is not in Releases yet.
+
 ## What works
 
 | | |
