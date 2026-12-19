@@ -17,6 +17,8 @@ Installing to the internal drive **erases ChromeOS and all your files**. Try it 
 |---|---|
 | Wi-Fi, Bluetooth, touchscreen, keyboard, trackpad, speakers, GPU | working |
 | Steam (ARM64) with Proton 11, tested with Megabonk | working |
+| Use as a tablet: on-screen keyboard on the login screen and desktop | working |
+| Automatic screen rotation with the keyboard detached | set up, not tested |
 | Sleep | not tested |
 | Cameras, headset microphone, video output over USB-C | not tested |
 
@@ -74,6 +76,10 @@ Set your time zone too (example: Toronto):
 ```
 sudo timedatectl set-timezone America/Toronto
 ```
+
+**Without the keyboard:** the login screen has a button for an on-screen keyboard. On the desktop it opens when you tap a text field.
+Steam and Windows games may not open it by themselves.
+This needs the **Plasma (Wayland)** session, which is preselected. **Plasma (X11)** can be chosen on the login screen instead, but has no on-screen keyboard on the desktop.
 
 ### 5. Install to the internal drive (optional, erases it)
 
