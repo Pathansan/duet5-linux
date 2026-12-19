@@ -19,7 +19,7 @@ jobs:
         run: df -h . && sudo bash image/build-image.sh dl/7.3.9-duet5-bore.tar.gz dl/libvulkan_freedreno-26.3.2-arm64.so duet5-debian13.img
       - name: Compress
         run: |
-          sudo chown "$USER" duet5-debian13.img; xz -T0 -4 duet5-debian13.img
+          sudo chown "$(id -u):$(id -g)" duet5-debian13.img; xz -T0 -4 duet5-debian13.img
           sha256sum duet5-debian13.img.xz | tee SHA256SUMS; ls -l duet5-debian13.img.xz
           [ "$(stat -c %s duet5-debian13.img.xz)" -lt 2147483648 ]
       - name: Draft release
