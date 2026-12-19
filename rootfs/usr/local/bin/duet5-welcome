@@ -1,4 +1,0 @@
-#!/bin/sh
-# Shown after login while the Wi-Fi firmware is missing
-[ -s /usr/lib/firmware/qcom/sc7180-trogdor/modem-nolte/qdsp6sw.mbn ] && exit 0
-exec zenity --warning --width=420 --title="Wi-Fi is not set up" --text="The Wi-Fi firmware was not found on this device, probably because ChromeOS is already gone.\n\nConnect a phone with USB tethering, open Konsole and run:\n\nsudo duet5-firmware --download"

@@ -10,7 +10,6 @@ T=; for d in /dev/mmcblk?; do if [ -b "${d}boot0" ]; then T=$d; fi; done; [ -n "
 [ -z "$(lsblk -nro MOUNTPOINTS "$T" | tr -d '\n')" ] || stop "the internal drive is in use, unmount it first"
 for c in cgpt sgdisk rsync mkfs.btrfs vtbuild partprobe wipefs; do command -v $c >/dev/null || stop "missing $c"; done
 [ -f "/boot/Image-$K" ] || stop "kernel files for $K are missing in /boot"
-[ -s /usr/lib/firmware/qcom/sc7180-trogdor/modem-nolte/qdsp6sw.mbn ] || stop "the Wi-Fi firmware is missing. Run sudo duet5-firmware first: erasing ChromeOS removes the only copy"
 cat /sys/class/power_supply/CROS_USBPD_CHARGER*/online 2>/dev/null | grep -q 1 || stop "connect the charger first"
 USED=$(df --output=used -BM / | tail -1 | tr -dc 0-9); SIZE=$(($(blockdev --getsize64 "$T")/1000000))
 [ $((USED+6000)) -lt "$SIZE" ] || stop "not enough space on the internal drive"
