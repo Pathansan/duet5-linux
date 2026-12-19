@@ -61,6 +61,9 @@ xzcat duet5-debian13.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progre
 ### 4. Start from USB
 
 Plug the drive in, restart, and press **Ctrl + U** on the developer screen.
+**Do this while ChromeOS is still on the device.** The first start copies the Wi-Fi firmware from it. If ChromeOS is
+already gone, see [No Wi-Fi](#no-wi-fi).
+
 If it seems stuck at the start, unplug the drive and plug it back in once.
 
 Log in as **`duet`** with the password **`duet`**. Change it first, in Konsole:
@@ -94,6 +97,30 @@ duet5-install-steam
 
 This downloads Steam from Valve's servers. Then open **Steam (ARM64)** from the app menu.
 For Windows games choose *Proton 11.0 (ARM64)* under Properties > Compatibility.
+
+### 7. Google Chrome (optional)
+
+Firefox is included. The Chrome file on Google's website is often the Intel version, which cannot be installed here. Use:
+
+```
+duet5-install-chrome
+```
+
+## No Wi-Fi
+
+The firmware is copied from ChromeOS on the first start. To try again:
+
+```
+sudo duet5-firmware
+```
+
+If ChromeOS was already erased, connect a phone with USB tethering and download the file from the Velvet OS project:
+
+```
+sudo duet5-firmware --download
+```
+
+Then restart.
 
 ## Going back to ChromeOS
 
@@ -167,7 +194,7 @@ If DXVK games crash or run slowly on an Adreno 618, look at [`steam`](rootfs/usr
 
 ## Credits
 
-* **[Velvet OS](https://github.com/velvet-os)** and **[hexdump0815](https://github.com/hexdump0815)**: the original project. Device support, the base kernel configuration, the modem firmware and the Xorg settings come from [imagebuilder](https://github.com/velvet-os/imagebuilder) (GPL-3.0); kernel images are packed with [velvet-tools](https://github.com/velvet-os/velvet-tools) (MIT).
+* **[Velvet OS](https://github.com/velvet-os)** and **[hexdump0815](https://github.com/hexdump0815)**: the original project. Device support, the base kernel configuration, the research into which firmware is needed and the Xorg settings come from [imagebuilder](https://github.com/velvet-os/imagebuilder) (GPL-3.0); kernel images are packed with [velvet-tools](https://github.com/velvet-os/velvet-tools) (MIT).
 * **homestar-audio-patch** by luk, distributed by Velvet OS: the sound profile.
 * **[BORE scheduler](https://github.com/firelzrd/bore-scheduler)** by Masahito Suzuki, and **[CachyOS](https://github.com/CachyOS)** for its kernel patch and [system settings](https://github.com/CachyOS/CachyOS-Settings).
 * **[Mesa](https://mesa3d.org)** and the Turnip/freedreno developers, the Linux kernel, Debian, KDE, and Valve's Proton.
@@ -177,5 +204,5 @@ If DXVK games crash or run slowly on an Adreno 618, look at [`steam`](rootfs/usr
 Scripts and settings: GPL-3.0, see [LICENSE](LICENSE). Kernel patch: GPL-2.0. Mesa: MIT. Other software keeps its own licence.
 
 The image contains **proprietary firmware** for the Qualcomm chip. Most comes from Debian's `non-free-firmware`.
-The modem firmware that runs the Wi-Fi comes from ChromeOS by way of Velvet OS and belongs to Qualcomm; it is not covered by the licences above.
-Steam is not included.
+The modem firmware that runs the Wi-Fi is **not** included: the first start copies it from ChromeOS on your own device.
+Steam and Chrome are not included either; the scripts download them from Valve and Google.

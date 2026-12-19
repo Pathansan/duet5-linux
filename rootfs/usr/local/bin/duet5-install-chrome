@@ -1,0 +1,8 @@
+#!/bin/bash
+# Installs Google Chrome for ARM64 from Google. Updates then arrive with the normal system updates.
+set -euo pipefail
+echo "Google Chrome is proprietary software, downloaded from Google: https://www.google.com/chrome/terms/"
+read -rp "Download about 140 MB and install it? [y/N] " A; [[ "$A" == [yY] ]] || exit 0
+T=$(mktemp -d); chmod 755 "$T"; trap 'rm -rf "$T"' EXIT
+curl -fL -o "$T/chrome.deb" https://dl.google.com/linux/direct/google-chrome-stable_current_arm64.deb
+sudo apt-get -q update; sudo apt-get -y --no-install-recommends install "$T/chrome.deb"

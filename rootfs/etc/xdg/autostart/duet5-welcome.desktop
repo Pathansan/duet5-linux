@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Duet 5 Wi-Fi check
+Exec=/usr/local/bin/duet5-welcome
+NoDisplay=true
