@@ -16,7 +16,7 @@ echo "== disk image"; rm -f "$OUT"; truncate -s 6800M "$OUT"; cgpt create "$OUT"
 cgpt add -i 1 -t kernel -b 8192 -s 262144 -l KernelA -S 1 -T 2 -P 10 "$OUT"
 cgpt add -i 2 -t kernel -b 270336 -s 262144 -l KernelB -S 0 -T 0 -P 0 "$OUT"
 sgdisk -n 3:532480:0 -t 3:8300 -c 3:duet5-root "$OUT" >/dev/null
-L=$(losetup -Pf --show "$OUT"); trap 'umount -R $M 2>/dev/null || umount -Rl $M 2>/dev/null; losetup -d $L' EXIT; udevadm settle
+L=$(losetup -Pf --show "$OUT"); trap 'umount -R $M 2>/dev/null || umount -Rl $M 2>/dev/null || true; losetup -d $L' EXIT; udevadm settle
 mkfs.btrfs -qf -L duet5-usb "${L}p3"; mount -o compress=zstd:9,noatime "${L}p3" "$M"; U=$(blkid -s UUID -o value "${L}p3")
 echo "== base system"
 debootstrap --variant=minbase --keyring=/usr/share/keyrings/debian-archive-keyring.gpg --include=ca-certificates,systemd-sysv,locales,gpg trixie "$M" http://deb.debian.org/debian > /tmp/debootstrap.log 2>&1 || { tail -20 /tmp/debootstrap.log; exit 1; }
