@@ -29,6 +29,8 @@ mount --bind /dev "$M/dev"; mount -t devpts -o ptmxmode=666 devpts "$M/dev/pts";
 cat > "$M/root/setup.sh" <<'C'
 set -euo pipefail; export DEBIAN_FRONTEND=noninteractive LC_ALL=C
 I="apt-get -q -y --no-install-recommends -o Dpkg::Options::=--force-confold install"
+# keep the Duet 5 speaker settings when Debian's alsa-ucm-conf is installed or updated
+dpkg-divert --local --no-rename --add /usr/share/alsa/ucm2/conf.d/SC7180/sc7180-rt5682-max98357a-1mic.conf
 apt-get -q update
 $I sudo systemd-timesyncd systemd-zram-generator dbus-user-session udev kmod initramfs-tools zstd xz-utils btrfs-progs e2fsprogs dosfstools exfatprogs gdisk parted cgpt vboot-kernel-utils u-boot-tools device-tree-compiler lz4 curl nano less man-db bash-completion file usbutils pciutils iproute2 iputils-ping rsync network-manager wpasupplicant wireless-regdb iw bluez rfkill qrtr-tools rmtfs firmware-qcom-soc firmware-atheros fonts-noto-core fonts-noto-color-emoji fonts-liberation velvet-tools
 $I -t trixie-backports libgl1-mesa-dri mesa-vulkan-drivers mesa-va-drivers libegl-mesa0 libglx-mesa0 libgbm1 pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth
@@ -59,6 +61,7 @@ run CUSTOM_ROOT_PARAMETER="root=UUID=$U" CUSTOM_SUFFIX=-main NO_FLASH=1 bash -ec
 I="$M/boot/vmlinux.kpart-initrd-$K-main"; Z=$(stat -c %s "$I"); [ "$Z" -le 134217728 ]; dd if="$I" of="${L}p1" bs=4M conv=fsync status=none; cmp -n "$Z" "$I" "${L}p1"
 echo "== clean up and check"; rm -f "$M/root/setup.sh" "$M/usr/sbin/policy-rc.d" "$M/boot/to-update" "$M/boot/norebuild" "$M/etc/resolv.conf" "$M/var/lib/dbus/machine-id" "$M"/var/log/*.log "$M"/var/log/apt/*; : > "$M/etc/machine-id"
 vbutil_kernel --verify "${L}p1" --verbose | grep -q "root=UUID=$U"; test -s "$M/usr/lib/modules/$K/modules.dep"; test -x "$M/sbin/init"
+(cd "$REPO/rootfs"; find . -type f -o -type l | while read -r f; do if [ -L "$f" ]; then [ "$(readlink "$f")" = "$(readlink "$M/$f")" ]; else cmp -s "$f" "$M/$f"; fi || { echo "a package replaced $f"; exit 1; }; done)
 [ -z "$(ls -A "$M/etc/NetworkManager/system-connections")" ]; [ ! -e "$M/etc/ssh/ssh_host_rsa_key" ]
 for p in /proc/[0-9]*; do case "$(readlink "$p/root")" in "$M"*) kill "${p#/proc/}" || true;; esac; done; sleep 2
 sync; umount -R "$M"; mount "${L}p3" "$M"; df -h "$M" | tail -1; fstrim "$M"; umount "$M"; btrfs check "${L}p3" 2>&1 | grep -iE 'found|error'; cgpt show "$OUT" | grep -A3 Label; echo "BUILT $OUT"

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Makes the root partition (3) fill the drive, then grows btrfs while mounted.
 set -euo pipefail
-P=$(findmnt -nro SOURCE / | sed 's/\[.*//'); N=$(lsblk -ndo PARTN "$P"); D=/dev/$(lsblk -ndo PKNAME "$P")
+P=$(findmnt -nro SOURCE / | sed 's/\[.*//'); N=$(cat "/sys/class/block/${P#/dev/}/partition"); D=/dev/$(lsblk -ndo PKNAME "$P")
 [ "$N" = 3 ] || { echo "root is not partition 3, leaving it alone"; exit 1; }
 S=$(cat "/sys/class/block/${P#/dev/}/start"); G=$(sgdisk -i 3 "$D" | awk '/unique GUID/{print $4}')
 sgdisk -e "$D" >/dev/null || true
