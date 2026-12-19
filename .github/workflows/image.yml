@@ -14,7 +14,7 @@ jobs:
       - name: Tools
         run: sudo apt-get -q update && sudo apt-get -qy install debootstrap debian-archive-keyring cgpt gdisk btrfs-progs vboot-kernel-utils xz-utils
       - name: Kernel and driver
-        run: gh release download v1 -R "$GITHUB_REPOSITORY" -D dl
+        run: gh release download v1.1 -R "$GITHUB_REPOSITORY" -D dl
       - name: Build
         run: df -h . && sudo bash image/build-image.sh dl/7.3.9-duet5-bore.tar.gz dl/libvulkan_freedreno-26.3.2-arm64.so duet5-debian13.img
       - name: Compress

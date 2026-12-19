@@ -134,15 +134,15 @@ If it does not start, hold the power button until the tablet turns off and start
 
 ## Build the image yourself
 
-On GitHub: fork this repository, copy the files of release `v1` into a release `v1` of your fork, and run the **Build image** workflow.
+On GitHub: fork this repository, copy the files of release `v1.1` into a release `v1.1` of your fork, and run the **Build image** workflow.
 
 On any arm64 Debian or Ubuntu machine:
 
 ```
 sudo apt install git curl debootstrap debian-archive-keyring cgpt gdisk btrfs-progs vboot-kernel-utils
 git clone https://github.com/Pathansan/duet5-linux && cd duet5-linux
-curl -LO https://github.com/Pathansan/duet5-linux/releases/download/v1/7.3.9-duet5-bore.tar.gz
-curl -LO https://github.com/Pathansan/duet5-linux/releases/download/v1/libvulkan_freedreno-26.3.2-arm64.so
+curl -LO https://github.com/Pathansan/duet5-linux/releases/download/v1.1/7.3.9-duet5-bore.tar.gz
+curl -LO https://github.com/Pathansan/duet5-linux/releases/download/v1.1/libvulkan_freedreno-26.3.2-arm64.so
 sudo bash image/build-image.sh 7.3.9-duet5-bore.tar.gz libvulkan_freedreno-26.3.2-arm64.so duet5.img
 ```
 

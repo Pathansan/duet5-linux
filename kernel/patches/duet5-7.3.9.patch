@@ -1355,3 +1355,24 @@
 +
 +#endif // CONFIG_SYSCTL
 +#endif /* CONFIG_SCHED_BORE */
+--- a/sound/soc/qcom/lpass-cpu.c
++++ b/sound/soc/qcom/lpass-cpu.c
+@@ -1216,6 +1216,18 @@
+ 		}
+ 	}
+ 
++	/*
++	 * The firmware may leave a DMA channel running (developer screen beep on
++	 * Chromebooks). It then reads unmapped memory as soon as the I2S clock
++	 * starts, and every stream fails with a bus access error. The register
++	 * cache starts out as zero, so nothing else would ever switch it off.
++	 */
++	for (i = 0; i < variant->rdma_channels; i++)
++		regmap_write(drvdata->lpaif_map, LPAIF_RDMACTL_REG(variant, i), 0);
++	for (i = 0; i < variant->wrdma_channels; i++)
++		regmap_write(drvdata->lpaif_map,
++			     LPAIF_WRDMACTL_REG(variant, i + variant->wrdma_channel_start), 0);
++
+ 	for (i = 0; i < variant->num_dai; i++) {
+ 		dai_id = variant->dai_driver[i].id;
+ 		if (dai_id == LPASS_DP_RX || is_cdc_dma_port(dai_id))

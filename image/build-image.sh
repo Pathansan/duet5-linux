@@ -3,7 +3,7 @@
 # Usage: build-image.sh KERNEL.tar.gz libvulkan_freedreno.so OUTPUT.img
 set -euo pipefail
 K=7.3.9-duet5-bore
-KERNEL_SHA=83e3dcd4777fd1e9796d8ba7871d244e3e325ab9b93b8e60dc98adc3b9cee62a
+KERNEL_SHA=b195e88dc6494c06d087eed65ecde1dcac5c3545a660c0dad4c157854448ad46
 MESA_SHA=bbf9f43c753b8ebb71724322d7dc6b1cb992aaa3d5426fa49fce93af5c59f977
 # modem firmware (runs the Wi-Fi), as published by Velvet OS. Not available in Debian.
 MODEM=https://raw.githubusercontent.com/velvet-os/imagebuilder/d0e32d33f8b6c7a6a9e8f376b8cb632a8031e5cd/systems/chromebook_trogdor/extra-files/lib/firmware/qcom/sc7180-trogdor/modem-nolte
