@@ -18,7 +18,7 @@ Installing to the internal drive **erases ChromeOS and all your files**. Try it 
 | Wi-Fi, Bluetooth, touchscreen, keyboard, trackpad, speakers, GPU | working |
 | Steam (ARM64) with Proton 11, tested with Megabonk | working |
 | Use as a tablet: on-screen keyboard on the login screen and desktop | working |
-| Automatic screen rotation with the keyboard detached | set up, not tested |
+| Automatic screen rotation with the keyboard detached | working |
 | Sleep | not tested |
 | Cameras, headset microphone, video output over USB-C | not tested |
 
