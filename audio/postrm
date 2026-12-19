@@ -1,0 +1,7 @@
+#!/bin/bash
+
+cd /usr/share/alsa/ucm2/conf.d/SC7180 || exit 1
+
+rm sc7180-rt5682-max98357a-1mic.conf
+
+ln -s ../../Qualcomm/sc7180/rt5682-max98357a/sc7180-rt5682-max98357a-1mic.conf sc7180-rt5682-max98357a-1mic.conf

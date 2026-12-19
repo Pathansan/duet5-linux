@@ -1,0 +1,16 @@
+#!/bin/bash
+
+cd /usr/share/alsa/ucm2/conf.d/SC7180 || exit 1
+
+rm sc7180-rt5682-max98357a-1mic.conf
+
+ln -s ../../Qualcomm/sc7180/rt5682-max98357a-homestar/sc7180-rt5682-max98357a-1mic.conf sc7180-rt5682-max98357a-1mic.conf
+
+cd /usr/share/alsa/ucm2/Qualcomm/sc7180 || exit 1
+
+sudo cp rt5682-max98357a-homestar/*.conf rt5682-max98357a/
+
+echo the homestar patch installed
+echo run systemctl --user restart pipewire
+echo to get it working right away
+echo or reboot your system

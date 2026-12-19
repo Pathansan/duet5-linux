@@ -1,0 +1,2 @@
+FROM docker.io/library/debian:trixie
+RUN apt-get update && apt-get install -y --no-install-recommends gcc gcc-aarch64-linux-gnu libc6-dev-arm64-cross make bc flex bison libssl-dev libelf-dev libncurses-dev python3 kmod cpio rsync xz-utils lz4 patch perl git ca-certificates device-tree-compiler u-boot-tools vboot-kernel-utils dwarves file && rm -rf /var/lib/apt/lists/*

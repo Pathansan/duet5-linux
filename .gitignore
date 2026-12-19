@@ -1,0 +1,5 @@
+*.tar.gz
+*.so
+src/
+build/
+out/

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Steam for ARM64
+# Games use Mesa 26.3.2: Debian's 26.1.6 hangs the Adreno 618 in Megabonk.
+# To go back to Debian's driver, delete the next two lines.
+D="$HOME/.local/share/mesa-new/freedreno.json"
+[ -r "$D" ] && export VK_DRIVER_FILES="$D" VK_ICD_FILENAMES="$D"
+# Proton's x86 emulator turns this on, which cuts fps by about a third on this GPU.
+export tu_override_uncached_as_cache_coherent=false
+cd "$HOME/.local/share/Steam/steamrtarm64" && exec ./steam "$@"

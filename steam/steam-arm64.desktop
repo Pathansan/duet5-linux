@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Steam (ARM64)
+Exec=/usr/local/bin/steam %U
+Icon=steam
+Categories=Game;
+MimeType=x-scheme-handler/steam;
