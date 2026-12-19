@@ -9,8 +9,6 @@ A slim **Debian 13 (trixie) with KDE Plasma 6**, Linux 7.3.9 and a working Steam
 **Unofficial and without warranty.** Not connected to Debian, Lenovo, Google, Valve or Velvet OS.
 Installing to the internal drive **erases ChromeOS and all your files**. Try it from USB first.
 
-> **Status:** the downloadable image is still being tested and is not in Releases yet.
-
 ## What works
 
 | | |
@@ -20,6 +18,7 @@ Installing to the internal drive **erases ChromeOS and all your files**. Try it 
 | Use as a tablet: on-screen keyboard on the login screen and desktop | working |
 | Automatic screen rotation with the keyboard detached | working |
 | Sleep | not tested |
+| Installing this image to the internal drive (`duet5-install`) | not tested yet; an earlier version of the script was used for the first install |
 | Cameras, headset microphone, video output over USB-C | not tested |
 
 Made and used on one homestar rev3 with 4 GB RAM. Other Duet 5 models should work but have not been tried.
