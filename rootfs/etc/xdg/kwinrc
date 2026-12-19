@@ -1,3 +1,8 @@
 [Compositing]
 # fullscreen games show a black picture with Mesa 26.3 if KWin suspends compositing
 WindowsBlockCompositing=false
+
+[Wayland]
+# on-screen keyboard: opens when a text field is tapped (Wayland session)
+InputMethod=/usr/share/applications/com.github.maliit.keyboard.desktop
+VirtualKeyboardEnabled=true
