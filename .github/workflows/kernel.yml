@@ -33,7 +33,7 @@ jobs:
           # Fast-fail on camera driver/DTS errors before building the full kernel
           make -C /k/src ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" \
             qcom/sc7180-trogdor-homestar-r2.dtb qcom/sc7180-trogdor-homestar-r3.dtb qcom/sc7180-trogdor-homestar-r4.dtb \
-            drivers/media/i2c/ov8856.o drivers/media/platform/qcom/camss/ \
+            kernel/sched/bore.o drivers/media/i2c/ov8856.o drivers/media/platform/qcom/camss/ \
             drivers/clk/qcom/gcc-sc7180.o 2>&1 | tee /k/camss-check.log
           bash /k/build.sh
       - name: Upload kernel tarball
