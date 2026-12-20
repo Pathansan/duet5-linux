@@ -12,13 +12,13 @@ Initial sensor candidates are ov5675 (5 MP front at 0x36) and ov8856
 (8 MP rear AF at 0x10); verify actual sensor IDs via i2cdetect/dmesg
 after booting on Slot B.
 ---
- .../boot/dts/qcom/sc7180-trogdor-homestar.dtsi | 145 +++++++++++++++++
- 1 file changed, 145 insertions(+)
+ .../boot/dts/qcom/sc7180-trogdor-homestar.dtsi | 147 +++++++++++++++++
+ 1 file changed, 147 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/sc7180-trogdor-homestar.dtsi b/arch/arm64/boot/dts/qcom/sc7180-trogdor-homestar.dtsi
 --- a/arch/arm64/boot/dts/qcom/sc7180-trogdor-homestar.dtsi
 +++ b/arch/arm64/boot/dts/qcom/sc7180-trogdor-homestar.dtsi
-@@ -400,3 +400,148 @@ en_pp3300_touch: en-pp3300-touch-state {
+@@ -343,3 +343,150 @@ en_pp3300_touch: en-pp3300-touch-state {
  		bias-disable;
  	};
  };
