@@ -1,0 +1,44 @@
+name: Build kernel
+on:
+  push:
+    branches: [camss-7.3.9]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install --no-install-recommends \
+            gcc gcc-aarch64-linux-gnu libc6-dev-arm64-cross make bc flex bison \
+            libssl-dev libelf-dev libncurses-dev python3 kmod cpio rsync xz-utils \
+            lz4 patch perl git ca-certificates device-tree-compiler u-boot-tools \
+            vboot-kernel-utils dwarves file curl
+      - name: Fetch Linux 7.3.9
+        run: |
+          curl -fL --retry 3 -o linux-7.3.9.tar.xz https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.9.tar.xz
+          tar xf linux-7.3.9.tar.xz
+          mv linux-7.3.9 kernel/src
+      - name: Prepare and build kernel
+        run: |
+          sudo ln -sfn "$PWD/kernel" /k
+          bash /k/prep.sh
+          bash /k/build.sh
+      - name: Upload kernel tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: 7.3.9-duet5-bore-cam
+          path: kernel/7.3.9-duet5-bore-cam.tar.gz
+          retention-days: 14
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-build-log
+          path: kernel/build.log
+          retention-days: 7

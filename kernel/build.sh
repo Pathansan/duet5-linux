@@ -1,6 +1,6 @@
 set -eo pipefail
 cd /k/src; export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
-make -j8 Image dtbs modules > /k/build.log 2>&1 || { grep -nE 'error|Error' /k/build.log | head -20; tail -20 /k/build.log; exit 1; }
+make -j"$(nproc)" Image dtbs modules > /k/build.log 2>&1 || { grep -nE 'error|Error' /k/build.log | head -20; tail -20 /k/build.log; exit 1; }
 K=$(make -s kernelrelease); O=/k/out; rm -rf $O; mkdir -p $O/boot/dtb-$K
 make -s INSTALL_MOD_PATH=$O modules_install >> /k/build.log 2>&1; rm -f $O/lib/modules/$K/{build,source}
 cp arch/arm64/boot/Image $O/boot/Image-$K; cp .config $O/boot/config-$K; cp System.map $O/boot/System.map-$K
