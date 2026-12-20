@@ -29,14 +29,17 @@ diff --git a/drivers/media/platform/qcom/camss/camss.c b/drivers/media/platform/
 index c1148f6ad..3eac02d26 100644
 --- a/drivers/media/platform/qcom/camss/camss.c
 +++ b/drivers/media/platform/qcom/camss/camss.c
-@@ -1318,6 +1318,254 @@ static const struct camss_subdev_resources vfe_res_845[] = {
+@@ -1318,6 +1318,275 @@ static const struct camss_subdev_resources vfe_res_845[] = {
  	}
  };
  
 +static const struct camss_subdev_resources csiphy_res_7180[] = {
 +	/* CSIPHY0 */
 +	{
-+		.regulators = {},
++		.regulators = {
++			{ .supply = "vdda-phy", .init_load_uA = 0 },
++			{ .supply = "vdda-pll", .init_load_uA = 0 }
++		},
 +		.clock = {
 +			"csiphy0",
 +			"csiphy0_timer"
@@ -55,7 +58,10 @@ index c1148f6ad..3eac02d26 100644
 +	},
 +	/* CSIPHY1 */
 +	{
-+		.regulators = {},
++		.regulators = {
++			{ .supply = "vdda-phy", .init_load_uA = 0 },
++			{ .supply = "vdda-pll", .init_load_uA = 0 }
++		},
 +		.clock = {
 +			"csiphy1",
 +			"csiphy1_timer"
@@ -74,7 +80,10 @@ index c1148f6ad..3eac02d26 100644
 +	},
 +	/* CSIPHY2 */
 +	{
-+		.regulators = {},
++		.regulators = {
++			{ .supply = "vdda-phy", .init_load_uA = 0 },
++			{ .supply = "vdda-pll", .init_load_uA = 0 }
++		},
 +		.clock = {
 +			"csiphy2",
 +			"csiphy2_timer"
@@ -93,7 +102,10 @@ index c1148f6ad..3eac02d26 100644
 +	},
 +	/* CSIPHY3 */
 +	{
-+		.regulators = {},
++		.regulators = {
++			{ .supply = "vdda-phy", .init_load_uA = 0 },
++			{ .supply = "vdda-pll", .init_load_uA = 0 }
++		},
 +		.clock = {
 +			"csiphy3",
 +			"csiphy3_timer"
@@ -115,7 +127,10 @@ index c1148f6ad..3eac02d26 100644
 +static const struct camss_subdev_resources csid_res_7180[] = {
 +	/* CSID0 */
 +	{
-+		.regulators = { "vdda-phy", "vdda-pll" },
++		.regulators = {
++			{ .supply = "vdda-phy", .init_load_uA = 0 },
++			{ .supply = "vdda-pll", .init_load_uA = 0 }
++		},
 +		.clock = {
 +			"soc_ahb",
 +			"vfe0",
@@ -138,7 +153,10 @@ index c1148f6ad..3eac02d26 100644
 +	},
 +	/* CSID1 */
 +	{
-+		.regulators = { "vdda-phy", "vdda-pll" },
++		.regulators = {
++			{ .supply = "vdda-phy", .init_load_uA = 0 },
++			{ .supply = "vdda-pll", .init_load_uA = 0 }
++		},
 +		.clock = {
 +			"soc_ahb",
 +			"vfe1",
@@ -161,7 +179,10 @@ index c1148f6ad..3eac02d26 100644
 +	},
 +	/* CSID2 */
 +	{
-+		.regulators = { "vdda-phy", "vdda-pll" },
++		.regulators = {
++			{ .supply = "vdda-phy", .init_load_uA = 0 },
++			{ .supply = "vdda-pll", .init_load_uA = 0 }
++		},
 +		.clock = {
 +			"soc_ahb",
 +			"vfe_lite",

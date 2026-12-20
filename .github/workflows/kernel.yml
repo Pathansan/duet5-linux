@@ -25,7 +25,9 @@ jobs:
           tar xf linux-7.3.9.tar.xz
           mv linux-7.3.9 kernel/src
       - name: Prepare and build kernel
+        shell: bash
         run: |
+          set -euo pipefail
           sudo ln -sfn "$PWD/kernel" /k
           bash /k/prep.sh
           # Fast-fail on camera driver/DTS errors before building the full kernel
