@@ -19,7 +19,8 @@ Installing to the internal drive **erases ChromeOS and all your files**. Try it 
 | Automatic screen rotation with the keyboard detached | working |
 | Sleep | not tested |
 | Installing this image to the internal drive (`duet5-install`) | not tested yet; an earlier version of the script was used for the first install |
-| Cameras, headset microphone, video output over USB-C | not tested |
+| Cameras (about 15 fps in dim light; the rear camera cannot focus on close objects yet) | working |
+| Headset microphone, video output over USB-C | not tested |
 
 Made and used on one homestar rev3 with 4 GB RAM. Other Duet 5 models should work but have not been tried.
 Other Chromebooks are **not** supported, not even the Duet 3.
@@ -92,7 +93,7 @@ It explains what it will do and only starts after you type `ERASE`. Your account
 
 **Camera calibration:** the factory colour and lens data of the cameras exists only in ChromeOS and may not be shared in this image.
 When started from USB, the system therefore reads it from the internal drive (without changing anything there) and keeps it in `/var/lib/duet5-camera`.
-`duet5-install` checks this again before erasing. It is used by the camera build of libcamera only. If ChromeOS is already gone, unzip a
+`duet5-install` checks this again before erasing. Without it the cameras work, with plain colours. If ChromeOS is already gone, unzip a
 [recovery image](https://support.google.com/chromebook/answer/1080595) for the Duet 5 and run `sudo duet5-camera-tuning --source chromeos_….bin`.
 When it finishes, shut down, remove the USB drive, start again and press **Ctrl + D**.
 
@@ -125,29 +126,30 @@ Do not press Space or Enter on the developer screen: it can turn developer mode 
 Debian packages update through Discover or `sudo apt update && sudo apt full-upgrade`. The kernel does not update by itself:
 
 ```
-sudo duet5-kernel-update 7.3.9-duet5-bore.tar.gz test
+sudo duet5-kernel-update 7.3.9-duet5-bore-cam.tar.gz test
 ```
 
 Restart and try it. If it works:
 
 ```
-sudo duet5-kernel-update 7.3.9-duet5-bore.tar.gz keep
+sudo duet5-kernel-update 7.3.9-duet5-bore-cam.tar.gz keep
 ```
 
 If it does not start, hold the power button until the tablet turns off and start again: it returns to the old kernel.
 
 ## Build the image yourself
 
-On GitHub: fork this repository, copy the files of release `v1.1` into a release `v1.1` of your fork, and run the **Build image** workflow.
+On GitHub: fork this repository, copy the files of release `v1.2` into a release `v1.2` of your fork, and run the **Build image** workflow.
 
 On any arm64 Debian or Ubuntu machine:
 
 ```
 sudo apt install git curl debootstrap debian-archive-keyring cgpt gdisk btrfs-progs vboot-kernel-utils
 git clone https://github.com/Pathansan/duet5-linux && cd duet5-linux
-curl -LO https://github.com/Pathansan/duet5-linux/releases/download/v1.1/7.3.9-duet5-bore.tar.gz
-curl -LO https://github.com/Pathansan/duet5-linux/releases/download/v1.1/libvulkan_freedreno-26.3.2-arm64.so
-sudo bash image/build-image.sh 7.3.9-duet5-bore.tar.gz libvulkan_freedreno-26.3.2-arm64.so duet5.img
+curl -LO https://github.com/Pathansan/duet5-linux/releases/download/v1.2/7.3.9-duet5-bore-cam.tar.gz
+curl -LO https://github.com/Pathansan/duet5-linux/releases/download/v1.2/libvulkan_freedreno-26.3.2-arm64.so
+curl -LO https://github.com/Pathansan/duet5-linux/releases/download/v1.2/libcamera-0.7.1-duet5.tar.gz
+sudo bash image/build-image.sh 7.3.9-duet5-bore-cam.tar.gz libvulkan_freedreno-26.3.2-arm64.so libcamera-0.7.1-duet5.tar.gz duet5.img
 ```
 
 **Kernel**, on an x86 machine with podman:
@@ -167,6 +169,9 @@ curl -LO https://archive.mesa3d.org/mesa-26.3.2.tar.xz
 tar xf mesa-26.3.2.tar.xz && mv mesa-26.3.2 src
 podman run --rm -v "$PWD:/m" duet5-mesa bash /m/build.sh
 ```
+
+**Camera library**, on an arm64 machine with Debian 13: `libcamera/build.sh` lists what it needs. It has to be the libcamera version
+that PipeWire in trixie-backports uses; the image build stops if it is not.
 
 ## Already running Debian or Velvet OS? The Steam fixes
 
@@ -188,11 +193,12 @@ If DXVK games crash or run slowly on an Adreno 618, look at [`steam`](rootfs/usr
 * **[Velvet OS](https://github.com/velvet-os)** and **[hexdump0815](https://github.com/hexdump0815)**: the original project. Device support, the base kernel configuration, the modem firmware and the Xorg settings come from [imagebuilder](https://github.com/velvet-os/imagebuilder) (GPL-3.0); kernel images are packed with [velvet-tools](https://github.com/velvet-os/velvet-tools) (MIT).
 * **homestar-audio-patch** by luk, distributed by Velvet OS: the sound profile.
 * **[BORE scheduler](https://github.com/firelzrd/bore-scheduler)** by Masahito Suzuki, and **[CachyOS](https://github.com/CachyOS)** for its kernel patch and [system settings](https://github.com/CachyOS/CachyOS-Settings).
+* **[libcamera](https://libcamera.org)**, whose GPU software ISP processes the camera images.
 * **[Mesa](https://mesa3d.org)** and the Turnip/freedreno developers, the Linux kernel, Debian, KDE, and Valve's Proton.
 
 ## Licences
 
-Scripts and settings: GPL-3.0, see [LICENSE](LICENSE). Kernel patch: GPL-2.0. Mesa: MIT. Other software keeps its own licence.
+Scripts and settings: GPL-3.0, see [LICENSE](LICENSE). Kernel patches: GPL-2.0. libcamera patch: LGPL-2.1 or later, shaders BSD-2-Clause. Mesa: MIT. Other software keeps its own licence.
 
 The image contains **proprietary firmware** for the Qualcomm chip. Most comes from Debian's `non-free-firmware`.
 The modem firmware that runs the Wi-Fi comes from ChromeOS by way of Velvet OS. It belongs to Qualcomm and is not covered by the licences above.
