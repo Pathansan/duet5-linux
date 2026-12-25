@@ -14,9 +14,9 @@ jobs:
       - name: Tools
         run: sudo apt-get -q update && sudo apt-get -qy install debootstrap debian-archive-keyring cgpt gdisk btrfs-progs vboot-kernel-utils xz-utils
       - name: Kernel, driver and camera library
-        run: gh release download v1.2 -R "$GITHUB_REPOSITORY" -D dl
+        run: gh release download v1.3 -R "$GITHUB_REPOSITORY" -D dl
       - name: Build
-        run: df -h . && sudo bash image/build-image.sh dl/7.3.9-duet5-bore-cam.tar.gz dl/libvulkan_freedreno-26.3.2-arm64.so dl/libcamera-0.7.1-duet5.tar.gz duet5-debian13.img
+        run: df -h . && sudo bash image/build-image.sh dl/7.3.9-duet5-bore-cam2.tar.gz dl/libvulkan_freedreno-26.3.2-arm64.so dl/libcamera-0.7.1-duet5-af.tar.gz duet5-debian13.img
       - name: Compress
         run: |
           sudo chown "$(id -u):$(id -g)" duet5-debian13.img; xz -T0 -4 duet5-debian13.img

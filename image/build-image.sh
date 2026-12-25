@@ -2,10 +2,10 @@
 # Builds the bootable disk image. Run as root on an arm64 Debian/Ubuntu machine (the GitHub workflow does this).
 # Usage: build-image.sh KERNEL.tar.gz libvulkan_freedreno.so LIBCAMERA.tar.gz OUTPUT.img
 set -euo pipefail
-K=7.3.9-duet5-bore-cam
-KERNEL_SHA=ca0e03a80116001b108c77f03bb41b2e2153f01b069c765b0d76f261ed246dd5
+K=7.3.9-duet5-bore-cam2
+KERNEL_SHA=cc0f725fcc7856921f7c01f23c1f36fb8f12eaafe5cfc4955e62d28d8430b688
 MESA_SHA=bbf9f43c753b8ebb71724322d7dc6b1cb992aaa3d5426fa49fce93af5c59f977
-LIBCAMERA_SHA=cc91ce57a4436585805fc5f5d5fc623d85e564114dbce5c30d4d6b4e302a67d1
+LIBCAMERA_SHA=a5eb888d0a1e9398b9dec59a57a0e9ab4e9a633715d462b176702bae223233fc
 # modem firmware (runs the Wi-Fi), as published by Velvet OS. Not available in Debian.
 MODEM=https://raw.githubusercontent.com/velvet-os/imagebuilder/d0e32d33f8b6c7a6a9e8f376b8cb632a8031e5cd/systems/chromebook_trogdor/extra-files/lib/firmware/qcom/sc7180-trogdor/modem-nolte
 MBA_SHA=5921570c371c8326686eab3bcdd616aafac31027334169c6fbcf06a91fd1e406
@@ -67,7 +67,7 @@ echo "UUID=$U / btrfs compress=zstd:1,noatime 0 0" > "$M/etc/fstab"; : > "$M/boo
 run CUSTOM_ROOT_PARAMETER="root=UUID=$U" CUSTOM_SUFFIX=-main NO_FLASH=1 bash -ec "depmod $K; update-initramfs -c -k $K; vtbuild $K"
 I="$M/boot/vmlinux.kpart-initrd-$K-main"; Z=$(stat -c %s "$I"); [ "$Z" -le 134217728 ]; dd if="$I" of="${L}p1" bs=4M conv=fsync status=none; cmp -n "$Z" "$I" "${L}p1"
 echo "== clean up and check"; rm -f "$M/root/setup.sh" "$M/usr/sbin/policy-rc.d" "$M/boot/to-update" "$M/boot/norebuild" "$M/etc/resolv.conf" "$M/var/lib/dbus/machine-id" "$M"/var/log/*.log "$M"/var/log/apt/*; : > "$M/etc/machine-id"
-vbutil_kernel --verify "${L}p1" --verbose | grep -q "root=UUID=$U"; for m in system_heap i2c-qcom-cci at24 ov5675 ov8856 qcom-camss; do grep -q "/$m\.ko" "$M/usr/lib/modules/$K/modules.dep" || { echo "kernel without camera module $m"; exit 1; }; done; test -s "$M/usr/lib/modules/$K/modules.dep"; test -x "$M/sbin/init"
+vbutil_kernel --verify "${L}p1" --verbose | grep -q "root=UUID=$U"; for m in system_heap i2c-qcom-cci at24 ov5675 ov8856 dw9768 qcom-camss; do grep -q "/$m\.ko" "$M/usr/lib/modules/$K/modules.dep" || { echo "kernel without camera module $m"; exit 1; }; done; test -s "$M/usr/lib/modules/$K/modules.dep"; test -x "$M/sbin/init"
 (cd "$REPO/rootfs"; find . -type f -o -type l | while read -r f; do if [ -L "$f" ]; then [ "$(readlink "$f")" = "$(readlink "$M/$f")" ]; else cmp -s "$f" "$M/$f"; fi || { echo "a package replaced $f"; exit 1; }; done)
 [ -z "$(ls -A "$M/etc/NetworkManager/system-connections")" ]; [ ! -e "$M/etc/ssh/ssh_host_rsa_key" ]
 for p in /proc/[0-9]*; do case "$(readlink "$p/root")" in "$M"*) kill "${p#/proc/}" || true;; esac; done; sleep 2

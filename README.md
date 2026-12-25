@@ -19,7 +19,7 @@ Installing to the internal drive **erases ChromeOS and all your files**. Try it 
 | Automatic screen rotation with the keyboard detached | working |
 | Sleep | not tested |
 | Installing this image to the internal drive (`duet5-install`) | not tested yet; an earlier version of the script was used for the first install |
-| Cameras, from image v3 on (pre-release, not yet tested on other devices; about 15 fps in dim light; the rear camera cannot focus on close objects yet) | working |
+| Cameras, from image v3 on (pre-release, not yet tested on other devices; about 15 fps in dim light; rear autofocus from image v4 on) | working |
 | Headset microphone, video output over USB-C | not tested |
 
 Made and used on one homestar rev3 with 4 GB RAM. Other Duet 5 models should work but have not been tried.
@@ -126,30 +126,30 @@ Do not press Space or Enter on the developer screen: it can turn developer mode 
 Debian packages update through Discover or `sudo apt update && sudo apt full-upgrade`. The kernel does not update by itself:
 
 ```
-sudo duet5-kernel-update 7.3.9-duet5-bore-cam.tar.gz test
+sudo duet5-kernel-update 7.3.9-duet5-bore-cam2.tar.gz test
 ```
 
 Restart and try it. If it works:
 
 ```
-sudo duet5-kernel-update 7.3.9-duet5-bore-cam.tar.gz keep
+sudo duet5-kernel-update 7.3.9-duet5-bore-cam2.tar.gz keep
 ```
 
 If it does not start, hold the power button until the tablet turns off and start again: it returns to the old kernel.
 
 ## Build the image yourself
 
-On GitHub: fork this repository, copy the files of release `v1.2` into a release `v1.2` of your fork, and run the **Build image** workflow.
+On GitHub: fork this repository, copy the files of release `v1.3` into a release `v1.3` of your fork, and run the **Build image** workflow.
 
 On any arm64 Debian or Ubuntu machine:
 
 ```
 sudo apt install git curl debootstrap debian-archive-keyring cgpt gdisk btrfs-progs vboot-kernel-utils
 git clone https://github.com/Pathansan/duet5-linux && cd duet5-linux
-curl -LO https://github.com/Pathansan/duet5-linux/releases/download/v1.2/7.3.9-duet5-bore-cam.tar.gz
-curl -LO https://github.com/Pathansan/duet5-linux/releases/download/v1.2/libvulkan_freedreno-26.3.2-arm64.so
-curl -LO https://github.com/Pathansan/duet5-linux/releases/download/v1.2/libcamera-0.7.1-duet5.tar.gz
-sudo bash image/build-image.sh 7.3.9-duet5-bore-cam.tar.gz libvulkan_freedreno-26.3.2-arm64.so libcamera-0.7.1-duet5.tar.gz duet5.img
+curl -LO https://github.com/Pathansan/duet5-linux/releases/download/v1.3/7.3.9-duet5-bore-cam2.tar.gz
+curl -LO https://github.com/Pathansan/duet5-linux/releases/download/v1.3/libvulkan_freedreno-26.3.2-arm64.so
+curl -LO https://github.com/Pathansan/duet5-linux/releases/download/v1.3/libcamera-0.7.1-duet5-af.tar.gz
+sudo bash image/build-image.sh 7.3.9-duet5-bore-cam2.tar.gz libvulkan_freedreno-26.3.2-arm64.so libcamera-0.7.1-duet5-af.tar.gz duet5.img
 ```
 
 **Kernel**, on an x86 machine with podman:
