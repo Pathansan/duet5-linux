@@ -8,3 +8,5 @@
 /mesa/src/
 /mesa/build/
 /mesa/out/
+/libcamera/src/
+/libcamera/stage/

@@ -11,10 +11,10 @@ import argparse, glob, math, os, re, shutil, struct, subprocess, sys, tempfile
 
 SENSORS = {  # native size, black level, fallback white balance (kelvin, R/G, B/G) for unreadable EEPROMs
     'ov5675': dict(size=(2592, 1944), white=[(3000, 0.82, 0.51), (5100, 0.63, 0.73)]),
-    'ov8856': dict(size=(3280, 2464), white=[(3100, 0.82, 0.51), (5100, 0.63, 0.74)]),
+    'ov8856': dict(size=(3280, 2464), binned_line_scale=1.25, white=[(3100, 0.82, 0.51), (5100, 0.63, 0.74)]),
 }
-# Measured on a homestar rev3: noise variance = shot * gain * signal + read * gain^2
-NOISE = {'ov5675': (0.00018, 1.0e-7), 'ov8856': (0.00018, 1.0e-7)}
+# Measured on a homestar rev3 from raw frame pairs: noise variance = shot * gain * signal + read * gain^2
+NOISE = {'ov5675': (5.0e-5, 6.7e-8), 'ov8856': (1.4e-4, 8.9e-8)}
 CAMERA_DIR = '/usr/lib64/camera'
 WANTED = re.compile(r'com\.qti\.(tuned|sensormodule)\.[A-Za-z0-9_]*(ov5675|ov8856)[A-Za-z0-9_]*\.bin')
 FORMAT = 1  # increase to convert saved files again after an update of this script
@@ -249,11 +249,14 @@ def convert(sensor, factory, eeprom):
         y += ['        - ct: %d' % ct, '          ccm: ' + numbers(m)]
     y += ['  - Adjust:',
           '  - Enhance:', '      noiseShot: %.3g' % NOISE[sensor][0], '      noiseRead: %.3g' % NOISE[sensor][1],
-          '      denoise: 1.0', '      temporal: 0.85', '      sharpness: 1.2', '      tone: 0.35', '      lensShading:']
+          '      denoise: 1.4', '      temporal: 0.85', '      sharpness: 1.2', '      tone: 0.25', '      lensShading:']
     for light in ('bright', 'dark'):
         y += ['        %s:' % light] + ['          %s: %s' % (c, numbers(shading[light][c])) for c in 'rgb']
     y += ['  - Agc:', '      target: 0.18', '      maxFrameDuration: 66667', '      flickerPeriod: 8333',
-          '      maxDigitalGain: 2.0', '...', '']
+          '      maxDigitalGain: 2.0']
+    if 'binned_line_scale' in info:
+        y += ['      binnedLineScale: %s' % info['binned_line_scale']]
+    y += ['...', '']
     return '\n'.join(y), 'module %s, calibration %s, white balance from %s' % (module, name, 'EEPROM' if white else 'defaults')
 
 

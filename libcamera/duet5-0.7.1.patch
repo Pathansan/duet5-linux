@@ -1,0 +1,1319 @@
+diff --git a/include/libcamera/internal/software_isp/debayer_params.h b/include/libcamera/internal/software_isp/debayer_params.h
+index 6772b43..211b2df 100644
+--- a/include/libcamera/internal/software_isp/debayer_params.h
++++ b/include/libcamera/internal/software_isp/debayer_params.h
+@@ -25,6 +25,21 @@ struct DebayerParams {
+ 	float gamma = 1.0;
+ 	float contrastExp = 1.0;
+ 	RGB<float> gains = RGB<float>({ 1.0, 1.0, 1.0 });
++
++	/* Parameters of the enhanced GPU pipeline, unused unless enabled. */
++	struct Enhance {
++		bool enabled = false;
++		float digitalGain = 1.0;
++		float noiseShot = 0.0;
++		float noiseRead = 0.0;
++		float denoise = 0.0;
++		float temporal = 0.0;
++		float detail = 1.0;
++		float sharpness = 0.0;
++		float tone = 0.0;
++		/* r^2, r^4, r^6 shading polynomials for R, G and B */
++		float lsc[3][3] = {};
++	} enhance;
+ };
+ 
+ } /* namespace libcamera */
+diff --git a/include/libcamera/ipa/soft.mojom b/include/libcamera/ipa/soft.mojom
+index 77328c5..9978826 100644
+--- a/include/libcamera/ipa/soft.mojom
++++ b/include/libcamera/ipa/soft.mojom
+@@ -10,6 +10,7 @@ import "include/libcamera/ipa/core.mojom";
+ 
+ struct IPAConfigInfo {
+ 	libcamera.ControlInfoMap sensorControls;
++	libcamera.IPACameraSensorInfo sensorInfo;
+ };
+ 
+ interface IPASoftInterface {
+diff --git a/src/ipa/libipa/camera_sensor_helper.cpp b/src/ipa/libipa/camera_sensor_helper.cpp
+index e3e3e53..99d7a32 100644
+--- a/src/ipa/libipa/camera_sensor_helper.cpp
++++ b/src/ipa/libipa/camera_sensor_helper.cpp
+@@ -753,6 +753,18 @@ public:
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("ov64a40", CameraSensorHelperOv64a40)
+ 
++class CameraSensorHelperOv8856 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperOv8856()
++	{
++		/* 0x40 at 10 bits. */
++		blackLevel_ = 4096;
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 128 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("ov8856", CameraSensorHelperOv8856)
++
+ class CameraSensorHelperOv8858 : public CameraSensorHelper
+ {
+ public:
+diff --git a/src/ipa/simple/algorithms/agc.cpp b/src/ipa/simple/algorithms/agc.cpp
+index 2f7e040..5b7d983 100644
+--- a/src/ipa/simple/algorithms/agc.cpp
++++ b/src/ipa/simple/algorithms/agc.cpp
+@@ -7,6 +7,9 @@
+ 
+ #include "agc.h"
+ 
++#include <algorithm>
++#include <cmath>
++#include <numeric>
+ #include <stdint.h>
+ 
+ #include <libcamera/base/log.h>
+@@ -41,6 +44,124 @@ Agc::Agc()
+ {
+ }
+ 
++int Agc::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
++{
++	using namespace std::literals::chrono_literals;
++
++	target_ = tuningData["target"].get<double>(0.0);
++	maxFrameDuration_ = tuningData["maxFrameDuration"].get<double>(0.0) * 1.0us;
++	flickerPeriod_ = tuningData["flickerPeriod"].get<double>(0.0) * 1.0us;
++	binnedLineScale_ = tuningData["binnedLineScale"].get<double>(1.0);
++	maxDigitalGain_ = std::max(tuningData["maxDigitalGain"].get<double>(1.0), 1.0);
++
++	return 0;
++}
++
++int Agc::configure(IPAContext &context, const IPAConfigInfo &configInfo)
++{
++	/* Some drivers report a wrong pixel rate or line length when binning. */
++	const auto &info = configInfo.sensorInfo;
++	if (info.outputSize.width * 3 < info.activeAreaSize.width * 2)
++		context.configuration.agc.lineDuration *= binnedLineScale_;
++
++	return 0;
++}
++
++void Agc::prepare(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++		  [[maybe_unused]] IPAFrameContext &frameContext, DebayerParams *params)
++{
++	params->enhance.digitalGain = context.activeState.agc.digital;
++}
++
++/*
++ * Tuned exposure control: aim directly for the target luminance instead of
++ * walking there in fixed steps, protect highlights, and use longer frames
++ * before resorting to high gains.
++ */
++void Agc::updateTuned(IPAContext &context, IPAFrameContext &frameContext,
++		      const SwIspStats *stats)
++{
++	/* Analogue gain up to which the default frame rate is kept */
++	static constexpr double kGainBeforeSlowdown = 4.0;
++
++	const auto &config = context.configuration.agc;
++	auto &state = context.activeState.agc;
++	const auto &histogram = stats->yHistogram;
++	const double total = std::accumulate(histogram.begin(), histogram.end(), 0.0);
++	if (total <= 0)
++		return;
++
++	const double black = context.activeState.blc.level / 256.0;
++	const RGB<float> &gains = context.activeState.awb.gains;
++	const RGB<float> &lsc = context.activeState.lscMean;
++	auto mean = [&](uint64_t sum) {
++		return std::max(sum / total / 256.0 - black, 0.0);
++	};
++	const double luma = 0.299 * mean(stats->sum_.r()) * gains.r() * lsc.r() +
++			    0.587 * mean(stats->sum_.g()) * gains.g() * lsc.g() +
++			    0.114 * mean(stats->sum_.b()) * gains.b() * lsc.b();
++
++	double factor = target_ / std::max(luma, 1e-4);
++
++	/* Give up some brightness when more than 2% of the frame would clip. */
++	double seen = 0;
++	unsigned int bin = SwIspStats::kYHistogramSize;
++	while (bin > 1 && seen < 0.02 * total)
++		seen += histogram[--bin];
++	const double bright = (bin + 1.0) / SwIspStats::kYHistogramSize - black;
++	const double limit = 0.9 * (1.0 - black) / std::max(bright, 1e-3);
++	if (limit < factor)
++		factor = std::max(limit, factor * 0.55);
++
++	factor = std::clamp(factor, 1.0 / 8, 8.0);
++
++	const double measured = frameContext.sensor.exposure * frameContext.sensor.gain;
++	const double previous = std::max(state.exposure * state.again * state.digital, 1.0);
++	const double error = std::log(measured * factor / previous);
++
++	double request = previous;
++	if (std::abs(error) > 0.06)
++		request *= std::exp(error * (std::abs(error) > 0.25 ? 0.85 : 0.5));
++
++	const double line = config.lineDuration.get<std::micro>();
++	const double flicker = flickerPeriod_.get<std::micro>();
++	auto antiFlicker = [&](double lines) {
++		if (flicker <= 0 || lines * line < flicker)
++			return lines;
++		return std::floor(lines * line / flicker + 0.03) * flicker / line;
++	};
++
++	const double normalMax = config.exposureMax;
++	double extendedMax = normalMax;
++	if (config.canExtend && maxFrameDuration_) {
++		const double frame = std::min<double>(maxFrameDuration_.get<std::micro>() / line,
++						      config.height + config.vblankMax);
++		extendedMax = std::max(normalMax, frame - config.exposureMargin);
++	}
++
++	request = std::clamp(request, config.exposureMin * config.againMin,
++			     extendedMax * config.againMax * maxDigitalGain_);
++
++	double lines = std::min(antiFlicker(std::min(request / config.again10, normalMax)), normalMax);
++	if (request / lines > kGainBeforeSlowdown) {
++		double longer = std::min(request / kGainBeforeSlowdown, extendedMax);
++		lines = std::max(lines, std::min(antiFlicker(longer), extendedMax));
++	}
++
++	state.exposure = std::clamp<int32_t>(std::lround(lines), config.exposureMin,
++					     static_cast<int32_t>(extendedMax));
++	state.again = std::clamp(request / state.exposure, config.againMin, config.againMax);
++	state.digital = std::clamp(request / (state.exposure * state.again), 1.0, maxDigitalGain_);
++
++	frameContext.sensor.exposure = state.exposure;
++	frameContext.sensor.gain = state.again;
++
++	LOG(IPASoftExposure, Debug)
++		<< "luma " << luma << " factor " << factor << " error " << error
++		<< " exp " << state.exposure << " again " << state.again
++		<< " digital " << state.digital;
++}
++
+ void Agc::updateExposure(IPAContext &context, IPAFrameContext &frameContext, double exposureMSV)
+ {
+ 	/*
+@@ -109,6 +230,7 @@ void Agc::process(IPAContext &context,
+ 		context.configuration.agc.lineDuration * frameContext.sensor.exposure;
+ 	metadata.set(controls::ExposureTime, exposureTime.get<std::micro>());
+ 	metadata.set(controls::AnalogueGain, frameContext.sensor.gain);
++	metadata.set(controls::DigitalGain, context.activeState.agc.digital);
+ 
+ 	if (!context.activeState.agc.valid) {
+ 		/*
+@@ -130,6 +252,11 @@ void Agc::process(IPAContext &context,
+ 		return;
+ 	}
+ 
++	if (target_ > 0.0) {
++		updateTuned(context, frameContext, stats);
++		return;
++	}
++
+ 	/*
+ 	 * Calculate Mean Sample Value (MSV) according to formula from:
+ 	 * https://www.araa.asn.au/acra/acra2007/papers/paper84final.pdf
+diff --git a/src/ipa/simple/algorithms/agc.h b/src/ipa/simple/algorithms/agc.h
+index 112d9f5..ed75e83 100644
+--- a/src/ipa/simple/algorithms/agc.h
++++ b/src/ipa/simple/algorithms/agc.h
+@@ -19,6 +19,11 @@ public:
+ 	Agc();
+ 	~Agc() = default;
+ 
++	int init(IPAContext &context, const ValueNode &tuningData) override;
++	int configure(IPAContext &context, const IPAConfigInfo &configInfo) override;
++	void prepare(IPAContext &context, const uint32_t frame,
++		     IPAFrameContext &frameContext, DebayerParams *params) override;
++
+ 	void process(IPAContext &context, const uint32_t frame,
+ 		     IPAFrameContext &frameContext,
+ 		     const SwIspStats *stats,
+@@ -26,6 +31,15 @@ public:
+ 
+ private:
+ 	void updateExposure(IPAContext &context, IPAFrameContext &frameContext, double exposureMSV);
++	void updateTuned(IPAContext &context, IPAFrameContext &frameContext,
++			 const SwIspStats *stats);
++
++	/* Mean linear luminance to aim for. 0 selects the untuned algorithm. */
++	double target_ = 0.0;
++	utils::Duration maxFrameDuration_;
++	utils::Duration flickerPeriod_;
++	double maxDigitalGain_ = 1.0;
++	double binnedLineScale_ = 1.0;
+ };
+ 
+ } /* namespace ipa::soft::algorithms */
+diff --git a/src/ipa/simple/algorithms/awb.cpp b/src/ipa/simple/algorithms/awb.cpp
+index f5c88ea..eded901 100644
+--- a/src/ipa/simple/algorithms/awb.cpp
++++ b/src/ipa/simple/algorithms/awb.cpp
+@@ -7,6 +7,8 @@
+ 
+ #include "awb.h"
+ 
++#include <algorithm>
++#include <cmath>
+ #include <numeric>
+ #include <stdint.h>
+ 
+@@ -23,11 +25,103 @@ LOG_DEFINE_CATEGORY(IPASoftAwb)
+ 
+ namespace ipa::soft::algorithms {
+ 
++int Awb::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
++{
++	if (!tuningData.contains("locus"))
++		return 0;
++
++	double m[2], r[2], b[2];
++	unsigned int n = 0;
++	for (const auto &point : tuningData["locus"].asList()) {
++		if (n == 2)
++			break;
++		m[n] = 1e6 / point["ct"].get<double>(0.0);
++		r[n] = std::log(point["rg"].get<double>(0.0));
++		b[n] = std::log(point["bg"].get<double>(0.0));
++		n++;
++	}
++
++	if (n != 2 || !std::isfinite(m[0] + m[1] + r[0] + r[1] + b[0] + b[1]) || m[0] == m[1]) {
++		LOG(IPASoftAwb, Error) << "Invalid white balance locus";
++		return -EINVAL;
++	}
++
++	Locus l;
++	l.r1 = (r[1] - r[0]) / (m[1] - m[0]);
++	l.r0 = r[0] - l.r1 * m[0];
++	l.b1 = (b[1] - b[0]) / (m[1] - m[0]);
++	l.b0 = b[0] - l.b1 * m[0];
++	locus_ = l;
++
++	return 0;
++}
++
++/*
++ * Grey world, but constrained to the vicinity of colours that real light
++ * sources have. This prevents coloured scenes from being neutralised.
++ */
++void Awb::updateTuned(IPAContext &context, const SwIspStats *stats)
++{
++	static constexpr double kMinMired = 1e6 / 8000, kMaxMired = 1e6 / 2300;
++	static constexpr double kMaxDeviation = 0.07;
++	static constexpr double kSpeed = 0.2;
++
++	const auto &histogram = stats->yHistogram;
++	const double n = std::accumulate(histogram.begin(), histogram.end(), 0.0);
++	if (n <= 0)
++		return;
++
++	const double black = context.activeState.blc.level;
++	const RGB<float> &lsc = context.activeState.lscMean;
++	const double r = (stats->sum_.r() / n - black) * lsc.r();
++	const double g = (stats->sum_.g() / n - black) * lsc.g();
++	const double b = (stats->sum_.b() / n - black) * lsc.b();
++	/* Too dark to say anything sensible about colour */
++	if (r < 0.3 || g < 0.5 || b < 0.3)
++		return;
++
++	const Locus &l = *locus_;
++	const double x = std::log(r / g), y = std::log(b / g);
++	double mired = ((x - l.r0) * l.r1 + (y - l.b0) * l.b1) / (l.r1 * l.r1 + l.b1 * l.b1);
++	mired = std::clamp(mired, kMinMired, kMaxMired);
++
++	const double lr = l.r0 + l.r1 * mired, lb = l.b0 + l.b1 * mired;
++	double dr = x - lr, db = y - lb;
++	const double deviation = std::hypot(dr, db);
++	if (deviation > kMaxDeviation) {
++		dr *= kMaxDeviation / deviation;
++		db *= kMaxDeviation / deviation;
++	}
++
++	auto &awb = context.activeState.awb;
++	const double speed = awb.valid ? kSpeed : 1.0;
++	/* Never go below 1, that would tint clipped highlights. */
++	auto blend = [&](double old, double target) {
++		return std::clamp(std::exp(std::log(old) * (1 - speed) + target * speed), 1.0, 4.0);
++	};
++	awb.gains = { { static_cast<float>(blend(awb.gains.r(), -(lr + dr))),
++			1.0f,
++			static_cast<float>(blend(awb.gains.b(), -(lb + db))) } };
++	awb.temperatureK = 1e6 / (1e6 / awb.temperatureK * (1 - speed) + mired * speed);
++	awb.valid = true;
++
++	LOG(IPASoftAwb, Debug)
++		<< "R/G " << r / g << " B/G " << b / g << " deviation " << deviation
++		<< " gains " << awb.gains << " temperature " << awb.temperatureK;
++}
++
+ int Awb::configure(IPAContext &context,
+ 		   [[maybe_unused]] const IPAConfigInfo &configInfo)
+ {
+ 	auto &gains = context.activeState.awb.gains;
+ 	gains = { { 1.0, 1.0, 1.0 } };
++	if (locus_) {
++		/* Start from a plausible indoor illuminant. */
++		const double mired = 1e6 / 4000;
++		gains = { { static_cast<float>(std::exp(-locus_->r0 - locus_->r1 * mired)), 1.0f,
++			    static_cast<float>(std::exp(-locus_->b0 - locus_->b1 * mired)) } };
++		context.activeState.awb.temperatureK = 4000;
++	}
+ 
+ 	return 0;
+ }
+@@ -68,6 +162,12 @@ void Awb::process(IPAContext &context,
+ 	if (!stats->valid)
+ 		return;
+ 
++	if (locus_) {
++		updateTuned(context, stats);
++		metadata.set(controls::ColourTemperature, context.activeState.awb.temperatureK);
++		return;
++	}
++
+ 	/*
+ 	 * Black level must be subtracted to get the correct AWB ratios, they
+ 	 * would be off if they were computed from the whole brightness range
+diff --git a/src/ipa/simple/algorithms/awb.h b/src/ipa/simple/algorithms/awb.h
+index ad993f3..9c49591 100644
+--- a/src/ipa/simple/algorithms/awb.h
++++ b/src/ipa/simple/algorithms/awb.h
+@@ -7,6 +7,8 @@
+ 
+ #pragma once
+ 
++#include <optional>
++
+ #include "algorithm.h"
+ 
+ namespace libcamera {
+@@ -19,6 +21,8 @@ public:
+ 	Awb() = default;
+ 	~Awb() = default;
+ 
++	int init(IPAContext &context, const ValueNode &tuningData) override;
++
+ 	int configure(IPAContext &context, const IPAConfigInfo &configInfo) override;
+ 	void prepare(IPAContext &context,
+ 		     const uint32_t frame,
+@@ -29,6 +33,18 @@ public:
+ 		     IPAFrameContext &frameContext,
+ 		     const SwIspStats *stats,
+ 		     ControlList &metadata) override;
++
++private:
++	void updateTuned(IPAContext &context, const SwIspStats *stats);
++
++	/*
++	 * Response of the sensor to white under black body-like illuminants,
++	 * as ln(R/G) and ln(B/G) being linear functions of the mired value.
++	 */
++	struct Locus {
++		double r0, r1, b0, b1;
++	};
++	std::optional<Locus> locus_;
+ };
+ 
+ } /* namespace ipa::soft::algorithms */
+diff --git a/src/ipa/simple/algorithms/enhance.cpp b/src/ipa/simple/algorithms/enhance.cpp
+new file mode 100644
+index 0000000..86737e2
+--- /dev/null
++++ b/src/ipa/simple/algorithms/enhance.cpp
+@@ -0,0 +1,129 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Noise reduction, lens shading, sharpening and tone parameters
++ */
++
++#include "enhance.h"
++
++#include <algorithm>
++#include <cmath>
++
++#include <libcamera/base/log.h>
++
++namespace libcamera {
++
++LOG_DEFINE_CATEGORY(IPASoftEnhance)
++
++namespace ipa::soft::algorithms {
++
++int Enhance::readShading(const ValueNode &node, Shading &shading)
++{
++	static constexpr std::array<const char *, 3> kChannels{ "r", "g", "b" };
++
++	for (unsigned int c = 0; c < 3; c++) {
++		unsigned int i = 0;
++		for (const auto &value : node[kChannels[c]].asList()) {
++			if (i == 3)
++				return -EINVAL;
++			shading[c][i++] = value.get<float>(0.0f);
++		}
++		if (i != 3)
++			return -EINVAL;
++	}
++
++	return 0;
++}
++
++RGB<float> Enhance::meanGain(const Shading &shading, const Size &size)
++{
++	/* The brightness an evenly lit scene loses due to the shading */
++	static constexpr int kSteps = 32;
++	const double w = size.width, h = size.height;
++	const double norm = w * w + h * h;
++	RGB<float> result;
++
++	for (unsigned int c = 0; c < 3; c++) {
++		double sum = 0;
++		for (int j = 0; j < kSteps; j++) {
++			for (int i = 0; i < kSteps; i++) {
++				const double x = (2 * (i + 0.5) / kSteps - 1) * w;
++				const double y = (2 * (j + 0.5) / kSteps - 1) * h;
++				const double r2 = (x * x + y * y) / norm;
++				sum += 1.0 / (1.0 + r2 * (shading[c][0] + r2 * (shading[c][1] + r2 * shading[c][2])));
++			}
++		}
++		result[c] = kSteps * kSteps / sum;
++	}
++
++	return result;
++}
++
++int Enhance::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
++{
++	noiseShot_ = tuningData["noiseShot"].get<float>(0.0f);
++	noiseRead_ = tuningData["noiseRead"].get<float>(0.0f);
++	denoise_ = tuningData["denoise"].get<float>(1.0f);
++	temporal_ = std::clamp(tuningData["temporal"].get<float>(0.0f), 0.0f, 0.95f);
++	sharpness_ = tuningData["sharpness"].get<float>(0.0f);
++	tone_ = std::clamp(tuningData["tone"].get<float>(0.0f), 0.0f, 1.0f);
++
++	const ValueNode &shading = tuningData["lensShading"];
++	if (shading.contains("bright") && shading.contains("dark")) {
++		if (readShading(shading["bright"], bright_) || readShading(shading["dark"], dark_)) {
++			LOG(IPASoftEnhance, Error) << "Invalid lens shading data";
++			return -EINVAL;
++		}
++	}
++
++	return 0;
++}
++
++int Enhance::configure([[maybe_unused]] IPAContext &context, const IPAConfigInfo &configInfo)
++{
++	brightMean_ = meanGain(bright_, configInfo.sensorInfo.outputSize);
++	darkMean_ = meanGain(dark_, configInfo.sensorInfo.outputSize);
++	context.activeState.lscMean = brightMean_;
++
++	return 0;
++}
++
++void Enhance::prepare(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++		      [[maybe_unused]] IPAFrameContext &frameContext, DebayerParams *params)
++{
++	const float gain = context.activeState.agc.valid
++				 ? std::max<float>(context.activeState.agc.again, 1.0f)
++				 : 1.0f;
++	/* 0 up to a gain of 2, 1 from a gain of 16 */
++	const float dark = std::clamp(std::log2(gain / 2.0f) / 3.0f, 0.0f, 1.0f);
++
++	auto &p = params->enhance;
++	p.enabled = true;
++	p.noiseShot = noiseShot_ * gain;
++	p.noiseRead = noiseRead_ * gain * gain;
++	p.denoise = denoise_;
++	p.temporal = temporal_ * std::clamp(0.5f + 0.25f * std::log2(gain), 0.0f, 1.0f);
++	p.detail = 1.0f - 0.8f * dark;
++	p.sharpness = sharpness_ * (1.0f - 0.5f * dark);
++	p.tone = tone_;
++
++	for (unsigned int c = 0; c < 3; c++) {
++		for (unsigned int i = 0; i < 3; i++)
++			p.lsc[c][i] = bright_[c][i] + dark * (dark_[c][i] - bright_[c][i]);
++		context.activeState.lscMean[c] =
++			brightMean_[c] + dark * (darkMean_[c] - brightMean_[c]);
++	}
++
++	/* Chroma noise dominates in the dark, tone down colours a bit. */
++	const float s = 1.0f - 0.25f * dark;
++	const float r = 0.299f * (1 - s), g = 0.587f * (1 - s), b = 0.114f * (1 - s);
++	const Matrix<float, 3, 3> saturation{ { r + s, g, b,
++						r, g + s, b,
++						r, g, b + s } };
++	context.activeState.combinedMatrix = saturation * context.activeState.combinedMatrix;
++}
++
++REGISTER_IPA_ALGORITHM(Enhance, "Enhance")
++
++} /* namespace ipa::soft::algorithms */
++
++} /* namespace libcamera */
+diff --git a/src/ipa/simple/algorithms/enhance.h b/src/ipa/simple/algorithms/enhance.h
+new file mode 100644
+index 0000000..76254cb
+--- /dev/null
++++ b/src/ipa/simple/algorithms/enhance.h
+@@ -0,0 +1,42 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Noise reduction, lens shading, sharpening and tone parameters
++ */
++
++#pragma once
++
++#include <array>
++
++#include "algorithm.h"
++
++namespace libcamera {
++
++namespace ipa::soft::algorithms {
++
++class Enhance : public Algorithm
++{
++public:
++	Enhance() = default;
++	~Enhance() = default;
++
++	int init(IPAContext &context, const ValueNode &tuningData) override;
++	int configure(IPAContext &context, const IPAConfigInfo &configInfo) override;
++	void prepare(IPAContext &context, const uint32_t frame,
++		     IPAFrameContext &frameContext, DebayerParams *params) override;
++
++private:
++	using Shading = std::array<std::array<float, 3>, 3>;
++
++	static int readShading(const ValueNode &node, Shading &shading);
++	static RGB<float> meanGain(const Shading &shading, const Size &size);
++
++	float noiseShot_, noiseRead_;
++	float denoise_, temporal_, sharpness_, tone_;
++	/* The corners are corrected less in the dark, as that amplifies noise. */
++	Shading bright_ = {}, dark_ = {};
++	RGB<float> brightMean_, darkMean_;
++};
++
++} /* namespace ipa::soft::algorithms */
++
++} /* namespace libcamera */
+diff --git a/src/ipa/simple/algorithms/meson.build b/src/ipa/simple/algorithms/meson.build
+index 73c6372..16c40fd 100644
+--- a/src/ipa/simple/algorithms/meson.build
++++ b/src/ipa/simple/algorithms/meson.build
+@@ -6,4 +6,5 @@ soft_simple_ipa_algorithms = files([
+     'agc.cpp',
+     'blc.cpp',
+     'ccm.cpp',
++    'enhance.cpp',
+ ])
+diff --git a/src/ipa/simple/ipa_context.h b/src/ipa/simple/ipa_context.h
+index 34f7403..e9e52f0 100644
+--- a/src/ipa/simple/ipa_context.h
++++ b/src/ipa/simple/ipa_context.h
+@@ -29,6 +29,9 @@ struct IPASessionConfiguration {
+ 		int32_t exposureMin, exposureMax;
+ 		double againMin, againMax, again10, againMinStep;
+ 		utils::Duration lineDuration;
++		/* Frame length control, only used by the tuned AGC */
++		bool canExtend;
++		int32_t height, vblankDef, vblankMax, exposureMargin;
+ 	} agc;
+ 	struct {
+ 		std::optional<uint8_t> level;
+@@ -39,9 +42,13 @@ struct IPAActiveState {
+ 	struct {
+ 		int32_t exposure;
+ 		double again;
++		double digital;
+ 		bool valid;
+ 	} agc;
+ 
++	/* Mean lens shading gain over the frame */
++	RGB<float> lscMean;
++
+ 	struct {
+ 		uint8_t level;
+ 		int32_t lastExposure;
+@@ -51,6 +58,7 @@ struct IPAActiveState {
+ 	struct {
+ 		RGB<float> gains;
+ 		unsigned int temperatureK;
++		bool valid;
+ 	} awb;
+ 
+ 	Matrix<float, 3, 3> combinedMatrix;
+diff --git a/src/ipa/simple/soft_simple.cpp b/src/ipa/simple/soft_simple.cpp
+index 629e1a3..28693b2 100644
+--- a/src/ipa/simple/soft_simple.cpp
++++ b/src/ipa/simple/soft_simple.cpp
+@@ -202,6 +202,7 @@ int IPASoftSimple::init(const IPASettings &settings,
+ int IPASoftSimple::configure(const IPAConfigInfo &configInfo)
+ {
+ 	sensorInfoMap_ = configInfo.sensorControls;
++	context_.sensorInfo = configInfo.sensorInfo;
+ 
+ 	const ControlInfo &exposureInfo = sensorInfoMap_.find(V4L2_CID_EXPOSURE)->second;
+ 	const ControlInfo &gainInfo = sensorInfoMap_.find(V4L2_CID_ANALOGUE_GAIN)->second;
+@@ -209,6 +210,8 @@ int IPASoftSimple::configure(const IPAConfigInfo &configInfo)
+ 	/* Clear the IPA context before the streaming session. */
+ 	context_.configuration = {};
+ 	context_.activeState = {};
++	context_.activeState.agc.digital = 1.0;
++	context_.activeState.lscMean = { { 1.0f, 1.0f, 1.0f } };
+ 	context_.frameContexts.clear();
+ 
+ 	context_.configuration.agc.lineDuration =
+@@ -220,6 +223,16 @@ int IPASoftSimple::configure(const IPAConfigInfo &configInfo)
+ 		context_.configuration.agc.exposureMin = 1;
+ 	}
+ 
++	const auto vblank = sensorInfoMap_.find(V4L2_CID_VBLANK);
++	if (vblank != sensorInfoMap_.end()) {
++		auto &agc = context_.configuration.agc;
++		agc.canExtend = true;
++		agc.height = context_.sensorInfo.outputSize.height;
++		agc.vblankDef = vblank->second.def().get<int32_t>();
++		agc.vblankMax = vblank->second.max().get<int32_t>();
++		agc.exposureMargin = std::max(agc.height + agc.vblankDef - agc.exposureMax, 0);
++	}
++
+ 	int32_t againMin = gainInfo.min().get<int32_t>();
+ 	int32_t againMax = gainInfo.max().get<int32_t>();
+ 	int32_t againDef = gainInfo.def().get<int32_t>();
+@@ -325,6 +338,12 @@ void IPASoftSimple::processStats(const uint32_t frame,
+ 	ctrls.set(V4L2_CID_ANALOGUE_GAIN,
+ 		  static_cast<int32_t>(camHelper_ ? camHelper_->gainCode(againNew) : againNew));
+ 
++	const auto &agc = context_.configuration.agc;
++	if (agc.canExtend)
++		ctrls.set(V4L2_CID_VBLANK,
++			  std::clamp(frameContext.sensor.exposure + agc.exposureMargin - agc.height,
++				     agc.vblankDef, agc.vblankMax));
++
+ 	setSensorControls.emit(ctrls);
+ }
+ 
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index c6fe12d..36d1451 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -570,6 +570,9 @@ SimpleCameraData::SimpleCameraData(SimplePipelineHandler *pipe,
+ 		{ V4L2_CID_ANALOGUE_GAIN, { delays.gainDelay, false } },
+ 		{ V4L2_CID_EXPOSURE, { delays.exposureDelay, false } },
+ 	};
++	/* The exposure limit depends on vblank, so vblank must be written first. */
++	if (sensor_->controls().count(V4L2_CID_VBLANK))
++		params[V4L2_CID_VBLANK] = { delays.vblankDelay, true };
+ 	delayedCtrls_ = std::make_unique<DelayedControls>(sensor_->device(), params);
+ 
+ 	LOG(SimplePipeline, Debug)
+@@ -1054,6 +1057,13 @@ void SimpleCameraData::setSensorControls(const ControlList &sensorControls)
+ 	 */
+ 	if (!frameStartEmitter_) {
+ 		ControlList ctrls(sensorControls);
++		/* The kernel limits the exposure to the vblank set before. */
++		if (ctrls.contains(V4L2_CID_VBLANK)) {
++			ControlList vblank(sensorControls);
++			vblank.clear();
++			vblank.set(V4L2_CID_VBLANK, ctrls.get(V4L2_CID_VBLANK));
++			sensor_->setControls(&vblank);
++		}
+ 		sensor_->setControls(&ctrls);
+ 	}
+ }
+@@ -1593,6 +1603,9 @@ int SimplePipelineHandler::configure(Camera *camera, CameraConfiguration *c)
+ 	} else {
+ 		ipa::soft::IPAConfigInfo configInfo;
+ 		configInfo.sensorControls = data->sensor_->controls();
++		ret = data->sensor_->sensorInfo(&configInfo.sensorInfo);
++		if (ret)
++			return ret;
+ 		return data->swIsp_->configure(inputCfg, outputCfgs, configInfo);
+ 	}
+ }
+diff --git a/src/libcamera/sensor/camera_sensor_properties.cpp b/src/libcamera/sensor/camera_sensor_properties.cpp
+index b217363..e135f34 100644
+--- a/src/libcamera/sensor/camera_sensor_properties.cpp
++++ b/src/libcamera/sensor/camera_sensor_properties.cpp
+@@ -446,6 +446,14 @@ const CameraSensorProperties *CameraSensorProperties::get(const std::string &sen
+ 				.hblankDelay = 2
+ 			},
+ 		} },
++		{ "ov8856", {
++			.unitCellSize = { 1120, 1120 },
++			.testPatternModes = {
++				{ controls::draft::TestPatternModeOff, 0 },
++				{ controls::draft::TestPatternModeColorBars, 1 },
++			},
++			.sensorDelays = { },
++		} },
+ 		{ "ov8858", {
+ 			.unitCellSize = { 1120, 1120 },
+ 			.testPatternModes = {
+diff --git a/src/libcamera/shaders/enhance.vert b/src/libcamera/shaders/enhance.vert
+new file mode 100644
+index 0000000..48faf4e
+--- /dev/null
++++ b/src/libcamera/shaders/enhance.vert
+@@ -0,0 +1,8 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++/* enhance.vert - Attribute-less full screen quad */
++
++void main(void)
++{
++	vec2 p = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
++	gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
++}
+diff --git a/src/libcamera/shaders/enhance_demosaic.frag b/src/libcamera/shaders/enhance_demosaic.frag
+new file mode 100644
+index 0000000..1ba0eca
+--- /dev/null
++++ b/src/libcamera/shaders/enhance_demosaic.frag
+@@ -0,0 +1,140 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++/*
++ * enhance_demosaic.frag - RAW10P demosaic (Malvar-He-Cutler, faded to bilinear
++ * as noise rises) with motion adaptive temporal noise reduction.
++ *
++ * Output: rgb = black level subtracted linear raw RGB
++ *         a   = remaining noise variance relative to a single frame
++ */
++precision highp float;
++precision highp int;
++
++uniform highp sampler2D tex_raw;
++uniform highp sampler2D tex_history;
++uniform ivec2 raw_size;
++uniform ivec2 first_red;
++uniform vec3 blacklevel;
++uniform vec2 noise;		/* x = shot, y = read variance */
++uniform float demosaic_detail;	/* 0 = bilinear, 1 = Malvar */
++uniform float temporal;		/* 0 = off, otherwise max history weight */
++
++out vec4 frag;
++
++/* Mirror at the borders, this preserves the Bayer phase. */
++ivec2 mirror(ivec2 p, ivec2 size)
++{
++	p = abs(p);
++	return min(p, 2 * (size - 1) - p);
++}
++
++/* The 8 most significant bits, assuming the mean value for the others. */
++mediump float raw(int column, int row)
++{
++	return texelFetch(tex_raw, ivec2(column, row), 0).r * (1020.0 / 1023.0) + 1.5 / 1023.0;
++}
++
++void main(void)
++{
++	ivec2 p = ivec2(gl_FragCoord.xy);
++	/* Every fifth byte contains the LSBs of the four pixels before it. */
++	ivec2 xm = mirror(p.xx + ivec2(-1, 1), raw_size.xx);
++	ivec2 xf = mirror(p.xx + ivec2(-2, 2), raw_size.xx);
++	ivec2 ym = mirror(p.yy + ivec2(-1, 1), raw_size.yy);
++	ivec2 yf = mirror(p.yy + ivec2(-2, 2), raw_size.yy);
++	int x = p.x + (p.x >> 2);
++	xm += xm >> 2;
++	xf += xf >> 2;
++
++	/*
++	 * Only the pixel itself needs all bits to avoid banding, neighbours are
++	 * averaged anyway.
++	 */
++	int lsb = int(texelFetch(tex_raw, ivec2((p.x >> 2) * 5 + 4, p.y), 0).r * 255.0 + 0.5);
++	mediump float c = (texelFetch(tex_raw, ivec2(x, p.y), 0).r * 1020.0 +
++			   float((lsb >> ((p.x & 3) * 2)) & 3)) / 1023.0;
++
++	mediump float n = raw(x, ym.x), s = raw(x, ym.y);
++	mediump float w = raw(xm.x, p.y), e = raw(xm.y, p.y);
++	mediump float d = raw(xm.x, ym.x) + raw(xm.y, ym.x) +
++			  raw(xm.x, ym.y) + raw(xm.y, ym.y);
++	mediump vec4 far = vec4(raw(x, yf.x), raw(x, yf.y), raw(xf.x, p.y), raw(xf.y, p.y));
++	mediump float v2 = far.x + far.y;
++	mediump float h2 = far.z + far.w;
++
++	/* Defective pixels: far outside the range of all same-colour neighbours */
++	mediump float lo = min(min(far.x, far.y), min(far.z, far.w));
++	mediump float hi = max(max(far.x, far.y), max(far.z, far.w));
++	float sd = sqrt(noise.x * max((v2 + h2) * 0.25 - blacklevel.g, 0.0) + noise.y);
++	mediump float margin = 2.5 * sd + 0.3 * (hi - lo) + 0.002;
++	c = clamp(c, lo - margin, hi + margin);
++
++	mediump float cross_ = (n + s + w + e) * 0.25;
++	mediump float diag = d * 0.25;
++	mediump float hor = (w + e) * 0.5;
++	mediump float ver = (n + s) * 0.5;
++
++	/* Same-colour laplacians used by Malvar-He-Cutler. */
++	mediump float lap = c - (v2 + h2) * 0.25;
++	mediump float k = demosaic_detail;
++
++	/* Green follows the direction of edges, which avoids zipper patterns. */
++	mediump float gh = abs(w - e) + abs(2.0 * c - h2) + sd + 0.001;
++	mediump float gv = abs(n - s) + abs(2.0 * c - v2) + sd + 0.001;
++	mediump float wh = gv * gv / (gh * gh + gv * gv);
++	mediump float g_at_rb = mix(ver + k * 0.25 * (2.0 * c - v2),
++			    hor + k * 0.25 * (2.0 * c - h2), wh);
++	mediump float o_at_rb = diag + k * 0.75 * lap;
++	/* Red/blue at green, from horizontal or vertical neighbours. */
++	mediump float lap_h = (10.0 * c - 2.0 * d - 2.0 * h2 + v2) * 0.125 * 0.5;
++	mediump float lap_v = (10.0 * c - 2.0 * d - 2.0 * v2 + h2) * 0.125 * 0.5;
++	mediump float at_h = hor + k * lap_h;
++	mediump float at_v = ver + k * lap_v;
++
++	ivec2 phase = (p + first_red) & 1;
++	mediump vec3 rgb, mean;
++
++	/* Low noise local average of each channel for motion detection. */
++	mediump float same = c * 0.5 + (v2 + h2) * 0.125;
++	if (phase.y == 0) {
++		if (phase.x == 0) {
++			rgb = vec3(c, g_at_rb, o_at_rb);
++			mean = vec3(same, cross_, diag);
++		} else {
++			rgb = vec3(at_h, c, at_v);
++			mean = vec3(hor, c * 0.5 + d * 0.125, ver);
++		}
++	} else {
++		if (phase.x == 0) {
++			rgb = vec3(at_v, c, at_h);
++			mean = vec3(ver, c * 0.5 + d * 0.125, hor);
++		} else {
++			rgb = vec3(o_at_rb, g_at_rb, c);
++			mean = vec3(diag, cross_, same);
++		}
++	}
++
++	/* Don't let the detail term overshoot past saturation. */
++	rgb = clamp(rgb, 0.0, 1.0) - blacklevel;
++	mean -= blacklevel;
++
++	float weight = 0.0;
++	float variance = 1.0;
++
++	if (temporal > 0.0) {
++		vec2 px = 1.0 / vec2(raw_size);
++		vec2 uv = gl_FragCoord.xy * px;
++		vec4 hist = texelFetch(tex_history, p, 0);
++		vec3 hmean = (texture(tex_history, uv + px * vec2(-0.75, 0.75)).rgb +
++			      texture(tex_history, uv + px * vec2(0.75, -0.75)).rgb) * 0.5;
++
++		vec3 sigma2 = (noise.x * max(hmean, 0.0) + noise.y) * (0.35 + 0.35 * hist.a) + 1e-7;
++		vec3 diff = mean - hmean;
++		float motion = dot(diff * diff / sigma2, vec3(1.0, 2.0, 1.0)) * 0.25;
++
++		weight = temporal * (1.0 - smoothstep(1.5, 6.0, motion));
++		rgb = mix(rgb, hist.rgb, weight);
++		variance = (1.0 - weight) * (1.0 - weight) + weight * weight * hist.a;
++	}
++
++	frag = vec4(rgb, variance);
++}
+diff --git a/src/libcamera/shaders/enhance_finish.frag b/src/libcamera/shaders/enhance_finish.frag
+new file mode 100644
+index 0000000..de6c88f
+--- /dev/null
++++ b/src/libcamera/shaders/enhance_finish.frag
+@@ -0,0 +1,143 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++/*
++ * enhance_finish.frag - Spatial denoise, lens shading correction, white
++ * balance, colour correction, tone mapping and sharpening.
++ */
++precision highp float;
++precision highp int;
++
++uniform highp sampler2D tex_rgb;
++uniform vec2 in_size;
++uniform vec2 out_size;
++uniform float scale;		/* output pixels per input pixel */
++uniform vec2 noise;
++uniform float denoise;
++uniform int max_taps;
++uniform float sharpness;
++uniform vec3 lsc_r;		/* radial shading polynomials, r^2 r^4 r^6 */
++uniform vec3 lsc_g;
++uniform vec3 lsc_b;
++uniform vec3 wb;
++uniform mat3 ccm;
++uniform float digital_gain;
++uniform float gamma;
++uniform float contrastExp;
++uniform float tone;
++
++out vec4 frag;
++
++const vec3 kLuma = vec3(0.25, 0.5, 0.25);
++
++const vec2 kTaps[20] = vec2[20](
++	vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0),
++	vec2(1.0, 1.0), vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(-1.0, -1.0),
++	vec2(2.4, 0.7), vec2(-2.4, -0.7), vec2(-0.7, 2.4), vec2(0.7, -2.4),
++	vec2(1.4, 2.1), vec2(-1.4, -2.1), vec2(-2.1, 1.4), vec2(2.1, -1.4),
++	vec2(4.2, 1.5), vec2(-4.2, -1.5), vec2(-1.5, 4.2), vec2(1.5, -4.2));
++
++float apply_contrast(float value)
++{
++	if (value < 0.5)
++		return 0.5 * pow(value / 0.5, contrastExp);
++	else
++		return 1.0 - 0.5 * pow((1.0 - value) / 0.5, contrastExp);
++}
++
++float hash(vec2 p)
++{
++	return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
++}
++
++void main(void)
++{
++	vec2 pos = (gl_FragCoord.xy - out_size * 0.5) / scale + in_size * 0.5;
++	vec2 px = 1.0 / in_size;
++	vec2 uv = pos * px;
++	float spread = max(1.0, 1.0 / scale);
++
++	/*
++	 * Filter in a variance stabilised space, where noise has about the same
++	 * amplitude at every brightness.
++	 */
++	float offset = noise.y / max(noise.x, 1e-9) + 1e-4;
++	vec4 centre = texture(tex_rgb, uv);
++	mediump vec3 c = sqrt(max(centre.rgb, -0.9 * offset) + offset);
++	mediump float cy = dot(c, kLuma);
++	mediump vec3 cc = c - cy;
++
++	float sigma = 0.5 * sqrt(noise.x) * sqrt(centre.a) * denoise + 1e-4;
++	float ky = 0.5 / (sigma * sigma * 1.6);
++	float kc = 0.5 / (sigma * sigma * 9.0);
++	/* Ignore the wide taps when there's no noise to remove. */
++	int taps = sigma > 0.004 ? max_taps : 8;
++
++	mediump float ysum = cy, yw = 1.0;
++	mediump vec3 csum = cc;
++	mediump float cw = 1.0;
++	mediump float blur = 0.0;
++	mediump float ymin = 10.0, ymax = -10.0;
++	mediump vec3 cmin = vec3(10.0), cmax = vec3(-10.0);
++	/* Differences in units of sigma, these fit half floats. */
++	mediump float iy = sqrt(ky), ic = sqrt(kc);
++
++	for (int i = 0; i < taps; i++) {
++		vec2 o = kTaps[i];
++		mediump vec3 t = texture(tex_rgb, uv + o * spread * px).rgb;
++		t = sqrt(max(t, -0.9 * offset) + offset);
++		mediump float ty = dot(t, kLuma);
++		mediump vec3 tc = t - ty;
++		mediump float dy = min(abs(ty - cy) * iy, 10.0);
++		mediump vec3 dc = min(abs(tc - cc) * ic, 10.0);
++		mediump float r2 = dot(o, o);
++
++		mediump float w = exp(-r2 * 0.22 - dy * dy);
++		ysum += w * ty;
++		yw += w;
++
++		w = exp(-r2 * 0.05 - dy * dy * 0.35 - dot(dc, dc));
++		csum += w * tc;
++		cw += w;
++
++		if (i < 8) {
++			blur += ty;
++			ymin = min(ymin, ty);
++			ymax = max(ymax, ty);
++			cmin = min(cmin, tc);
++			cmax = max(cmax, tc);
++		}
++	}
++
++	/* A pixel that sticks out from all neighbours isn't detail. */
++	float y = clamp(ysum / yw, ymin - sigma, ymax + sigma);
++	vec3 chroma = clamp(csum / cw, cmin, cmax);
++	float detail = y - (blur + cy) / 9.0;
++	/* Core out what's likely noise, and limit halos. */
++	detail = sign(detail) * max(abs(detail) - sigma * 0.6, 0.0);
++	y += clamp(detail * sharpness, -0.06, 0.06);
++
++	vec3 rgb = y + chroma;
++	rgb = max(rgb, 0.0);
++	rgb = rgb * rgb - offset;
++
++	/* Lens shading, r = 1 in the corners */
++	vec2 q = (pos - in_size * 0.5) / (0.5 * length(in_size));
++	float r2 = dot(q, q);
++	vec3 rp = vec3(r2, r2 * r2, r2 * r2 * r2);
++	rgb *= 1.0 + vec3(dot(lsc_r, rp), dot(lsc_g, rp), dot(lsc_b, rp));
++
++	/* Clip after white balance so that saturated areas stay neutral. */
++	rgb = clamp(rgb * wb * digital_gain, 0.0, 1.0);
++	rgb = clamp(ccm * rgb, 0.0, 1.0);
++
++	rgb = vec3(apply_contrast(rgb.r), apply_contrast(rgb.g), apply_contrast(rgb.b));
++	rgb = pow(rgb, vec3(gamma));
++	/* Gentle S-curve for contrast */
++	rgb = mix(rgb, rgb * rgb * (3.0 - 2.0 * rgb), tone);
++	rgb += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
++
++#if defined (SWAP_BLUE)
++	frag = vec4(rgb.bgr, 1.0);
++#else
++	frag = vec4(rgb, 1.0);
++#endif
++}
+diff --git a/src/libcamera/shaders/meson.build b/src/libcamera/shaders/meson.build
+index dd441a5..555d373 100644
+--- a/src/libcamera/shaders/meson.build
++++ b/src/libcamera/shaders/meson.build
+@@ -6,5 +6,8 @@ shader_files = files([
+     'bayer_1x_packed.frag',
+     'bayer_unpacked.frag',
+     'bayer_unpacked.vert',
++    'enhance.vert',
++    'enhance_demosaic.frag',
++    'enhance_finish.frag',
+     'identity.vert',
+ ])
+diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
+index 8f0c229..28147c1 100644
+--- a/src/libcamera/software_isp/debayer_egl.cpp
++++ b/src/libcamera/software_isp/debayer_egl.cpp
+@@ -495,6 +495,166 @@ void DebayerEGL::setShaderVariableValues(const DebayerParams &params)
+ 	return;
+ }
+ 
++/*
++ * Set up the two pass pipeline. The first pass demosaics into a linear half
++ * float texture and accumulates it over time, the second one does everything
++ * else while rendering to the output buffer.
++ */
++int DebayerEGL::initEnhance()
++{
++	std::vector<std::string> env;
++	GLuint vertex = 0, fragment = 0;
++
++	egl_.pushEnv(env, "#version 300 es");
++	if (outputPixelFormat_ == formats::ABGR8888 || outputPixelFormat_ == formats::XBGR8888)
++		egl_.pushEnv(env, "#define SWAP_BLUE");
++
++	if (egl_.compileVertexShader(vertex, enhance_vert, enhance_vert_len, env))
++		return -ENODEV;
++	utils::scope_exit vertexGuard([&] { glDeleteShader(vertex); });
++
++	const struct {
++		GLuint &program;
++		const unsigned char *data;
++		unsigned int len;
++	} passes[] = {
++		{ enhance_.demosaic, enhance_demosaic_frag, enhance_demosaic_frag_len },
++		{ enhance_.finish, enhance_finish_frag, enhance_finish_frag_len },
++	};
++	for (const auto &pass : passes) {
++		if (egl_.compileFragmentShader(fragment, pass.data, pass.len, env))
++			return -ENODEV;
++		int ret = egl_.linkProgram(pass.program, vertex, fragment);
++		glDeleteShader(fragment);
++		if (ret)
++			return -ENODEV;
++	}
++
++	glGenTextures(2, enhance_.textures);
++	glGenFramebuffers(2, enhance_.fbos);
++	glActiveTexture(GL_TEXTURE2);
++	for (unsigned int i = 0; i < 2; i++) {
++		glBindTexture(GL_TEXTURE_2D, enhance_.textures[i]);
++		glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA16F, width_, height_);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++		glBindFramebuffer(GL_FRAMEBUFFER, enhance_.fbos[i]);
++		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
++				       enhance_.textures[i], 0);
++		if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
++			return -ENODEV;
++	}
++
++	return glGetError() == GL_NO_ERROR ? 0 : -ENODEV;
++}
++
++void DebayerEGL::freeEnhance()
++{
++	if (enhance_.demosaic)
++		glDeleteProgram(enhance_.demosaic);
++	if (enhance_.finish)
++		glDeleteProgram(enhance_.finish);
++	glDeleteFramebuffers(2, enhance_.fbos);
++	glDeleteTextures(2, enhance_.textures);
++	enhance_ = {};
++}
++
++int DebayerEGL::enhanceGPU(int out_fd, const DebayerParams &params)
++{
++	const auto &e = params.enhance;
++	const unsigned int previous = enhance_.current;
++	const unsigned int current = 1 - previous;
++	auto u = [](GLuint program, const char *name) {
++		return glGetUniformLocation(program, name);
++	};
++
++	/* Cropping a few border pixels beats blurring everything by resampling. */
++	float scale = std::max(static_cast<float>(outputSize_.width) / width_,
++			       static_cast<float>(outputSize_.height) / height_);
++	if (scale > 0.97f)
++		scale = 1.0f;
++
++	/* Pass 1. The raw image already is in texture unit 0. */
++	GLuint p = enhance_.demosaic;
++	glUseProgram(p);
++	glActiveTexture(GL_TEXTURE2);
++	glBindTexture(GL_TEXTURE_2D, enhance_.textures[previous]);
++	glBindFramebuffer(GL_FRAMEBUFFER, enhance_.fbos[current]);
++	glViewport(0, 0, width_, height_);
++	glUniform1i(u(p, "tex_raw"), 0);
++	glUniform1i(u(p, "tex_history"), 2);
++	glUniform2i(u(p, "raw_size"), width_, height_);
++	glUniform2i(u(p, "first_red"), static_cast<int>(firstRed_x_), static_cast<int>(firstRed_y_));
++	glUniform3f(u(p, "blacklevel"), params.blackLevel[0], params.blackLevel[1], params.blackLevel[2]);
++	glUniform2f(u(p, "noise"), e.noiseShot, e.noiseRead);
++	glUniform1f(u(p, "demosaic_detail"), e.detail);
++	glUniform1f(u(p, "temporal"), enhance_.historyValid ? e.temporal : 0.0f);
++	/* Skip rows and columns that get cropped, apart from filter margins. */
++	const int cropX = std::max<int>((width_ - outputSize_.width / scale) / 2 - 8, 0);
++	const int cropY = std::max<int>((height_ - outputSize_.height / scale) / 2 - 8, 0);
++	/* Prevents loading the previous contents to tile memory. */
++	const GLenum attachment = GL_COLOR_ATTACHMENT0;
++	glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &attachment);
++	glEnable(GL_SCISSOR_TEST);
++	glScissor(cropX, cropY, width_ - 2 * cropX, height_ - 2 * cropY);
++	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++	glDisable(GL_SCISSOR_TEST);
++
++	/* Pass 2 */
++	int ret = egl_.createOutputDMABufTexture2D(*eglImageBayerOut_, out_fd);
++	if (ret)
++		return ret;
++
++	p = enhance_.finish;
++	glUseProgram(p);
++	glActiveTexture(GL_TEXTURE2);
++	glBindTexture(GL_TEXTURE_2D, enhance_.textures[current]);
++	glViewport(0, 0, outputSize_.width, outputSize_.height);
++
++	/* Undo the white balance contained in the matrix, it's applied separately. */
++	const RGB<float> &wb = params.gains;
++	GLfloat ccm[9];
++	for (unsigned int row = 0; row < 3; row++)
++		for (unsigned int col = 0; col < 3; col++)
++			ccm[col * 3 + row] = params.combinedMatrix[row][col] / wb[col];
++
++	glUniform1i(u(p, "tex_rgb"), 2);
++	glUniform2f(u(p, "in_size"), width_, height_);
++	glUniform2f(u(p, "out_size"), outputSize_.width, outputSize_.height);
++	glUniform1f(u(p, "scale"), scale);
++	glUniform2f(u(p, "noise"), e.noiseShot, e.noiseRead);
++	glUniform1f(u(p, "denoise"), e.denoise);
++	/* Large frames have plenty of pixels to average when viewed, but cost a lot. */
++	glUniform1i(u(p, "max_taps"), outputSize_.width * outputSize_.height > 2400000 ? 8 : 20);
++	glUniform1f(u(p, "sharpness"), e.sharpness);
++	glUniform3fv(u(p, "lsc_r"), 1, e.lsc[0]);
++	glUniform3fv(u(p, "lsc_g"), 1, e.lsc[1]);
++	glUniform3fv(u(p, "lsc_b"), 1, e.lsc[2]);
++	glUniform3f(u(p, "wb"), wb[0], wb[1], wb[2]);
++	glUniformMatrix3fv(u(p, "ccm"), 1, GL_FALSE, ccm);
++	glUniform1f(u(p, "digital_gain"), e.digitalGain);
++	glUniform1f(u(p, "gamma"), params.gamma);
++	glUniform1f(u(p, "contrastExp"), params.contrastExp);
++	glUniform1f(u(p, "tone"), e.tone);
++	glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &attachment);
++	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++
++	enhance_.current = current;
++	enhance_.historyValid = true;
++
++	GLenum err = glGetError();
++	if (err != GL_NO_ERROR) {
++		LOG(Debayer, Error) << "Enhanced pipeline failed " << err;
++		return -ENODEV;
++	}
++
++	egl_.syncOutput();
++
++	return 0;
++}
++
+ int DebayerEGL::debayerGPU(MappedFrameBuffer &in, int out_fd, const DebayerParams &params)
+ {
+ 	/* eGL context switch */
+@@ -503,6 +663,24 @@ int DebayerEGL::debayerGPU(MappedFrameBuffer &in, int out_fd, const DebayerParam
+ 	/* Create a standard texture input */
+ 	egl_.createTexture2D(*eglImageBayerIn_, glFormat_, inputConfig_.stride / bytesPerPixel_, height_, in.planes()[0].data());
+ 
++	if (params.enhance.enabled && inputConfig_.bpp == 10 && !enhance_.failed) {
++		if (!enhance_.ready) {
++			if (initEnhance()) {
++				LOG(Debayer, Warning)
++					<< "Enhanced pipeline not available, using the simple one";
++				freeEnhance();
++				enhance_.failed = true;
++				while (glGetError() != GL_NO_ERROR)
++					;
++			} else {
++				enhance_.ready = true;
++			}
++		}
++		if (enhance_.ready)
++			return enhanceGPU(out_fd, params);
++		egl_.useProgram(programId_);
++	}
++
+ 	/* Generate the output render framebuffer as render to texture */
+ 	egl_.createOutputDMABufTexture2D(*eglImageBayerOut_, out_fd);
+ 
+@@ -591,6 +769,7 @@ int DebayerEGL::start()
+ 
+ void DebayerEGL::stop()
+ {
++	freeEnhance();
+ 	eglImageBayerOut_.reset();
+ 	eglImageBayerIn_.reset();
+ 
+diff --git a/src/libcamera/software_isp/debayer_egl.h b/src/libcamera/software_isp/debayer_egl.h
+index fcd281f..fea3018 100644
+--- a/src/libcamera/software_isp/debayer_egl.h
++++ b/src/libcamera/software_isp/debayer_egl.h
+@@ -66,6 +66,9 @@ private:
+ 	int initBayerShaders(PixelFormat inputFormat, PixelFormat outputFormat);
+ 	int getShaderVariableLocations();
+ 	void setShaderVariableValues(const DebayerParams &params);
++	int initEnhance();
++	void freeEnhance();
++	int enhanceGPU(int out_fd, const DebayerParams &params);
+ 	int debayerGPU(MappedFrameBuffer &in, int out_fd, const DebayerParams &params);
+ 
+ 	/* Shader program identifiers */
+@@ -102,6 +105,18 @@ private:
+ 	/* Contrast */
+ 	GLint contrastExpUniformDataIn_;
+ 
++	/* Two pass pipeline used with tuned sensors */
++	struct {
++		bool ready = false;
++		bool failed = false;
++		bool historyValid = false;
++		unsigned int current = 0;
++		GLuint demosaic = 0;
++		GLuint finish = 0;
++		GLuint textures[2] = {};
++		GLuint fbos[2] = {};
++	} enhance_;
++
+ 	Rectangle window_;
+ 	std::unique_ptr<SwStatsCpu> stats_;
+ 	eGL egl_;
