@@ -1,0 +1,31 @@
+From: Pathansan
+Subject: [PATCH] arm64: dts: qcom: sc7180-trogdor-homestar: Fix rear camera focus motor
+
+The lens driver at 0x0c is a Giantec GT9769 (register 0x00 reads 0xe1, and
+0x06/0x07 have the defaults of the dw9768 driver), not a DW9714, which has no
+registers. ChromeOS calls it gt9769, too. Link it to the sensor so that
+userspace can find it.
+---
+--- a/arch/arm64/boot/dts/qcom/sc7180-trogdor-homestar.dtsi
++++ b/arch/arm64/boot/dts/qcom/sc7180-trogdor-homestar.dtsi
+@@ -437,6 +437,7 @@
+ 
+ 		orientation = <1>;
+ 		rotation = <0>;
++		lens-focus = <&wf_cam_vcm>;
+ 
+ 		port {
+ 			wf_cam_ep: endpoint {
+@@ -455,9 +456,10 @@
+ 	};
+ 
+ 	wf_cam_vcm: vcm@c {
+-		compatible = "dongwoon,dw9714";
++		compatible = "giantec,gt9769";
+ 		reg = <0x0c>;
+-		vcc-supply = <&pp2800_wf_cam>;
++		vin-supply = <&pp1800_wf_cam>;
++		vdd-supply = <&pp2800_wf_cam>;
+ 	};
+ };
+ 

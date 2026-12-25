@@ -39,8 +39,8 @@ jobs:
       - name: Upload kernel tarball
         uses: actions/upload-artifact@v4
         with:
-          name: 7.3.9-duet5-bore-cam
-          path: kernel/7.3.9-duet5-bore-cam.tar.gz
+          name: 7.3.9-duet5-bore-cam2
+          path: kernel/7.3.9-duet5-bore-cam2.tar.gz
           retention-days: 14
       - name: Upload build log on failure
         if: failure()

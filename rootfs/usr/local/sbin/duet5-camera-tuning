@@ -9,15 +9,16 @@
 # Exit status: 0 saved and converted (or nothing to do), 1 error, 3 no ChromeOS found
 import argparse, glob, math, os, re, shutil, struct, subprocess, sys, tempfile
 
-SENSORS = {  # native size, black level, fallback white balance (kelvin, R/G, B/G) for unreadable EEPROMs
+SENSORS = {  # native size, black level, fallback lens positions (far, close) and
+            # white balance (kelvin, R/G, B/G) for unreadable EEPROMs
     'ov5675': dict(size=(2592, 1944), white=[(3000, 0.82, 0.51), (5100, 0.63, 0.73)]),
-    'ov8856': dict(size=(3280, 2464), binned_line_scale=1.25, white=[(3100, 0.82, 0.51), (5100, 0.63, 0.74)]),
+    'ov8856': dict(size=(3280, 2464), binned_line_scale=1.25, focus=(282, 406), white=[(3100, 0.82, 0.51), (5100, 0.63, 0.74)]),
 }
 # Measured on a homestar rev3 from raw frame pairs: noise variance = shot * gain * signal + read * gain^2
 NOISE = {'ov5675': (5.0e-5, 6.7e-8), 'ov8856': (1.4e-4, 8.9e-8)}
 CAMERA_DIR = '/usr/lib64/camera'
 WANTED = re.compile(r'com\.qti\.(tuned|sensormodule)\.[A-Za-z0-9_]*(ov5675|ov8856)[A-Za-z0-9_]*\.bin')
-FORMAT = 1  # increase to convert saved files again after an update of this script
+FORMAT = 2  # increase to convert saved files again after an update of this script
 
 
 def log(*a):
@@ -123,6 +124,15 @@ def parse_eeprom(sensor, data):
             points[0][1] > points[1][1] * 1.05 and points[0][2] * 1.05 < points[1][2]:
         white = points
     return module, white
+
+
+def parse_focus(sensor, data):
+    """Lens positions for far and close objects, or None"""
+    if sensor == 'ov8856' and data and len(data) > 0x2a and data[0x24] == 1 and \
+            sum(data[0x24:0x29]) == struct.unpack('>H', data[0x29:0x2b])[0]:
+        far, close = struct.unpack('>2H', data[0x25:0x29])
+        if 100 <= far < far + 50 <= close <= 900:
+            return far, close
 
 
 # ---------------------------------------------------------------- calibration files
@@ -256,6 +266,11 @@ def convert(sensor, factory, eeprom):
           '      maxDigitalGain: 2.0']
     if 'binned_line_scale' in info:
         y += ['      binnedLineScale: %s' % info['binned_line_scale']]
+    if 'focus' in info:
+        far, close = parse_focus(sensor, eeprom) or info['focus']
+        # Gravity moves the lens, so search further than the calibrated range.
+        y += ['  - Af:', '      infinity: %d' % far, '      macro: %d' % close,
+              '      min: %d' % (far - 96), '      max: %d' % (close + 32), '      step: 42']
     y += ['...', '']
     return '\n'.join(y), 'module %s, calibration %s, white balance from %s' % (module, name, 'EEPROM' if white else 'defaults')
 
