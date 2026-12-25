@@ -32,7 +32,7 @@ I="apt-get -q -y --no-install-recommends -o Dpkg::Options::=--force-confold inst
 # keep the Duet 5 speaker settings when Debian's alsa-ucm-conf is installed or updated
 dpkg-divert --local --no-rename --add /usr/share/alsa/ucm2/conf.d/SC7180/sc7180-rt5682-max98357a-1mic.conf
 apt-get -q update
-$I sudo systemd-timesyncd systemd-zram-generator dbus-user-session udev kmod initramfs-tools zstd xz-utils btrfs-progs e2fsprogs dosfstools exfatprogs gdisk parted cgpt vboot-kernel-utils u-boot-tools device-tree-compiler lz4 curl nano less man-db bash-completion file usbutils pciutils iproute2 iputils-ping rsync network-manager wpasupplicant wireless-regdb iw bluez rfkill qrtr-tools rmtfs firmware-qcom-soc firmware-atheros fonts-noto-core fonts-noto-color-emoji fonts-liberation velvet-tools
+$I sudo systemd-timesyncd systemd-zram-generator dbus-user-session udev kmod initramfs-tools zstd xz-utils btrfs-progs e2fsprogs dosfstools exfatprogs gdisk parted cgpt vboot-kernel-utils u-boot-tools device-tree-compiler lz4 curl nano less man-db bash-completion file usbutils pciutils iproute2 iputils-ping rsync python3 network-manager wpasupplicant wireless-regdb iw bluez rfkill qrtr-tools rmtfs firmware-qcom-soc firmware-atheros fonts-noto-core fonts-noto-color-emoji fonts-liberation velvet-tools
 $I -t trixie-backports libgl1-mesa-dri mesa-vulkan-drivers mesa-va-drivers libegl-mesa0 libglx-mesa0 libgbm1 pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth
 $I mesa-utils vulkan-tools alsa-ucm-conf alsa-utils rtkit sddm sddm-theme-breeze plasma-desktop plasma-workspace kwin-x11 kwin-wayland xwayland xserver-xorg-core xserver-xorg-input-libinput xinit x11-xserver-utils plasma-nm plasma-pa power-profiles-daemon powerdevil bluedevil kscreen kde-config-sddm kde-config-gtk-style breeze breeze-gtk-theme breeze-icon-theme qml6-module-org-kde-breeze systemsettings polkit-kde-agent-1 xdg-desktop-portal-kde xdg-user-dirs kio-extras udisks2 upower iio-sensor-proxy maliit-keyboard qtwayland5 qt6-wayland qt6-virtualkeyboard-plugin libqt6sensors6 plasma-systemmonitor plasma-discover packagekit appstream apt-config-icons dolphin konsole ark kate kde-spectacle firefox-esr gamemode gamescope mangohud libcanberra-pulse sound-theme-freedesktop ocean-sound-theme zenity bubblewrap lsof
 # libraries the Steam client and the Mesa 26.3.2 driver need
@@ -42,7 +42,7 @@ echo duet5 > /etc/hostname; printf '127.0.0.1 localhost\n127.0.1.1 duet5\n' > /e
 useradd -m -u 1000 -s /bin/bash -G sudo,video,audio,input,render,netdev,plugdev,bluetooth duet; echo duet:duet | chpasswd; passwd -l root
 mkdir -p /var/lib/sddm; printf '[Last]\nUser=duet\nSession=/usr/share/wayland-sessions/plasma.desktop\n' > /var/lib/sddm/state.conf; chown -R sddm: /var/lib/sddm
 test -f /usr/share/xsessions/plasmax11.desktop; test -f /usr/share/wayland-sessions/plasma.desktop; test -f /usr/share/applications/com.github.maliit.keyboard.desktop
-systemctl enable NetworkManager bluetooth sddm rmtfs qrtr-ns systemd-timesyncd fstrim.timer duet5-firstboot; systemctl set-default graphical.target
+systemctl enable NetworkManager bluetooth sddm rmtfs qrtr-ns systemd-timesyncd fstrim.timer duet5-firstboot duet5-camera-tuning; systemctl set-default graphical.target
 dpkg -l | tail -n +6 | grep -vE '^(ii|hi)' && exit 1; apt-get clean; rm -rf /var/lib/apt/lists/*
 C
 run(){ chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin TERM=dumb "$@" </dev/null; }
@@ -55,6 +55,7 @@ for f in qcom/a630_sqe.fw qcom/a630_gmu.bin qcom/venus-5.4/venus.mbn ath10k/WCN3
 V="$M/usr/local/lib/mesa-26.3.2"; install -D -m644 "$MESA" "$V/libvulkan_freedreno.so"
 echo '{"ICD":{"api_version":"1.4.305","library_arch":"64","library_path":"/usr/local/lib/mesa-26.3.2/libvulkan_freedreno.so"},"file_format_version":"1.0.1"}' > "$V/freedreno.json"
 run ldd /usr/local/lib/mesa-26.3.2/libvulkan_freedreno.so | grep 'not found' && { echo "driver has missing libraries"; exit 1; }
+run /usr/local/sbin/duet5-camera-tuning --help >/dev/null; run test -x /usr/sbin/debugfs
 echo "== kernel"; T=$(mktemp -d); tar xzf "$KERNEL" -C "$T"; mkdir -p "$M/usr/lib/modules"; cp -R "$T/lib/modules/$K" "$M/usr/lib/modules/"; cp -R "$T/boot/." "$M/boot/"; rm -rf "$T"
 echo "UUID=$U / btrfs compress=zstd:1,noatime 0 0" > "$M/etc/fstab"; : > "$M/boot/cmdline-custom"; touch "$M/etc/duet5-firstboot"
 run CUSTOM_ROOT_PARAMETER="root=UUID=$U" CUSTOM_SUFFIX=-main NO_FLASH=1 bash -ec "depmod $K; update-initramfs -c -k $K; vtbuild $K"

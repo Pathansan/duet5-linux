@@ -89,6 +89,11 @@ sudo duet5-install
 ```
 
 It explains what it will do and only starts after you type `ERASE`. Your account and settings are copied along.
+
+**Camera calibration:** the factory colour and lens data of the cameras exists only in ChromeOS and may not be shared in this image.
+When started from USB, the system therefore reads it from the internal drive (without changing anything there) and keeps it in `/var/lib/duet5-camera`.
+`duet5-install` checks this again before erasing. It is used by the camera build of libcamera only. If ChromeOS is already gone, unzip a
+[recovery image](https://support.google.com/chromebook/answer/1080595) for the Duet 5 and run `sudo duet5-camera-tuning --source chromeos_….bin`.
 When it finishes, shut down, remove the USB drive, start again and press **Ctrl + D**.
 
 ### 6. Steam (optional)

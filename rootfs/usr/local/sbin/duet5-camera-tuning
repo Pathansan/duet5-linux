@@ -1,0 +1,311 @@
+#!/usr/bin/python3 -I
+# Saves the factory camera calibration from the ChromeOS installation on the internal drive and turns it into
+# libcamera tuning files. Only READS the internal drive: nothing is mounted or written there.
+# The calibration belongs to Google/Qualcomm, so it is taken from the user's own device and not shipped in the image.
+#
+# Usage: duet5-camera-tuning [--source DEVICE_OR_IMAGE] [--state DIR] [--output DIR] [--if-needed]
+#   --source     default: the internal drive. A ChromeOS recovery image (unzipped .bin) works too.
+#   --if-needed  do nothing when the calibration is already saved and converted (used at startup)
+# Exit status: 0 saved and converted (or nothing to do), 1 error, 3 no ChromeOS found
+import argparse, glob, math, os, re, shutil, struct, subprocess, sys, tempfile
+
+SENSORS = {  # native size, black level, fallback white balance (kelvin, R/G, B/G) for unreadable EEPROMs
+    'ov5675': dict(size=(2592, 1944), white=[(3000, 0.82, 0.51), (5100, 0.63, 0.73)]),
+    'ov8856': dict(size=(3280, 2464), white=[(3100, 0.82, 0.51), (5100, 0.63, 0.74)]),
+}
+# Measured on a homestar rev3: noise variance = shot * gain * signal + read * gain^2
+NOISE = {'ov5675': (0.00018, 1.0e-7), 'ov8856': (0.00018, 1.0e-7)}
+CAMERA_DIR = '/usr/lib64/camera'
+WANTED = re.compile(r'com\.qti\.(tuned|sensormodule)\.[A-Za-z0-9_]*(ov5675|ov8856)[A-Za-z0-9_]*\.bin')
+FORMAT = 1  # increase to convert saved files again after an update of this script
+
+
+def log(*a):
+    print('duet5-camera-tuning:', *a, flush=True)
+
+
+# ---------------------------------------------------------------- reading ChromeOS
+def internal_drive():
+    for boot0 in sorted(glob.glob('/dev/mmcblk?boot0')):
+        return boot0[:-5]
+    return None
+
+
+def chromeos_roots(source):
+    """(name, byte offset) of the ChromeOS system partitions, the one ChromeOS starts from first."""
+    with open(source, 'rb') as f:
+        f.seek(512)
+        header = f.read(92)
+        if header[:8] != b'EFI PART':
+            return []
+        lba, count, size = struct.unpack('<QII', header[72:88])
+        if not (128 <= size <= 4096 and count <= 1024):
+            return []
+        f.seek(lba * 512)
+        table = f.read(count * size)
+    parts = {}
+    for i in range(count):
+        e = table[i * size:(i + 1) * size]
+        first, last, attributes = struct.unpack('<QQQ', e[32:56])
+        if first:
+            parts[e[56:128].decode('utf-16le', 'replace').split('\0')[0]] = (first, last - first + 1, attributes)
+    # bits 48-51 of a kernel partition are its boot priority
+    slots = sorted('AB', key=lambda s: -(parts.get('KERN-' + s, (0, 0, 0))[2] >> 48 & 15))
+    return [('ROOT-' + s, parts['ROOT-' + s][0] * 512) for s in slots
+            if 'ROOT-' + s in parts and parts['ROOT-' + s][1] > 204800]
+
+
+def debugfs(target, commands):
+    # Without -w debugfs opens the filesystem read-only.
+    r = subprocess.run(['/usr/sbin/debugfs', '-f', '-', target], input='\n'.join(commands) + '\n',
+                       capture_output=True, text=True, errors='replace', env={'PATH': '/usr/bin:/bin', 'DEBUGFS_PAGER': 'cat', 'PAGER': 'cat'})
+    return r.stdout
+
+
+def extract(source, factory):
+    for name, offset in chromeos_roots(source):
+        target = '%s?offset=%d' % (source, offset)
+        files = sorted({m.group(0) for m in WANTED.finditer(debugfs(target, ['ls -p ' + CAMERA_DIR]))})
+        if not any('.tuned.' in f for f in files):
+            log(name, 'has no camera calibration')
+            continue
+        os.makedirs(os.path.dirname(factory), exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(factory)) as t:
+            debugfs(target, ['dump %s/%s %s/%s' % (CAMERA_DIR, f, t, f) for f in files])
+            bad = [f for f in files if not os.path.isfile(t + '/' + f) or not os.path.getsize(t + '/' + f)
+                   or ('.tuned.' in f and not open(t + '/' + f, 'rb').read(24).startswith(b'QTI Chromatix'))]
+            if bad:
+                log(name, 'could not be read completely:', ' '.join(bad))
+                continue
+            shutil.rmtree(factory, ignore_errors=True)
+            shutil.copytree(t, factory)
+        log('saved %d calibration files from %s on %s' % (len(files), name, source))
+        return True
+    return False
+
+
+# ---------------------------------------------------------------- camera module EEPROMs
+def read_eeprom(sensor):
+    """The EEPROM next to the sensor, on the same I2C bus. Needs a kernel with camera support."""
+    for name in glob.glob('/sys/bus/i2c/devices/*/name'):
+        if open(name).read().strip() != sensor:
+            continue
+        bus = os.path.basename(os.path.dirname(name)).split('-')[0]
+        for nvmem in glob.glob('/sys/bus/nvmem/devices/%s-*/nvmem' % bus):
+            try:
+                return open(nvmem, 'rb').read(8192)
+            except OSError:
+                pass
+    return None
+
+
+def parse_eeprom(sensor, data):
+    """(module id or None, white balance points or None)"""
+    module = white = None
+    if not data:
+        return module, white
+    i = data.rfind(b'CrOS')
+    if i >= 0 and len(data) >= i + 18 and data[i + 12:i + 14].isalpha():
+        module = '%s_%s_%04X' % (data[i + 12:i + 14].decode(), sensor.upper(), struct.unpack('<H', data[i + 10:i + 12])[0])
+    points = []
+    if sensor == 'ov5675':
+        for ct, o in ((5100, 0x40), (3000, 0x50)):
+            block = data[o:o + 16]
+            if len(block) == 16 and sum(block[:15]) % 255 + 1 == block[15]:
+                r, b, g = struct.unpack('<3H', block[:6])
+                points.append((ct, r, b, g))
+    elif len(data) > 0x3b and data[0x2b] == 1 and sum(data[0x2b:0x38]) == struct.unpack('>H', data[0x38:0x3a])[0]:
+        for ct, o in ((5100, 0x2c), (3100, 0x32)):
+            points.append((ct,) + struct.unpack('>3H', data[o:o + 6]))
+    points = sorted((ct, r / g, b / g) for ct, r, b, g in points if g)
+    # warm light has more red and less blue, anything else was not white balance data
+    if len(points) == 2 and all(0.3 < v < 1.5 for p in points for v in p[1:]) and \
+            points[0][1] > points[1][1] * 1.05 and points[0][2] * 1.05 < points[1][2]:
+        white = points
+    return module, white
+
+
+# ---------------------------------------------------------------- calibration files
+class Chromatix:
+    def __init__(self, path):
+        self.data = d = open(path, 'rb').read()
+        if not d.startswith(b'QTI Chromatix'):
+            raise ValueError('unknown file type')
+        self.base = struct.unpack('<I', d[0xc0:0xc4])[0]
+        self.symbols = []
+        for m in re.finditer(rb'mod_(?:cc13|lsc34)_cct_data\0', d[:self.base]):
+            o = m.start()
+            marker, z0, offset, z1, size, z2 = struct.unpack('<6I', d[o + 0x28:o + 0x40])
+            if marker == 0xffffffff and z0 == z1 == z2 == 0 and self.base + offset + size <= len(d):
+                self.symbols.append((m.group(0)[:-1].decode(), offset, size))
+
+    def tables(self, name, record):
+        """Every table called name, as a list of records of floats"""
+        out = []
+        for n, offset, size in self.symbols:
+            if n == name and size % record == 0:
+                o = self.base + offset
+                out.append([struct.unpack('<%df' % (record // 4), self.data[o + i:o + i + record]) for i in range(0, size, record)])
+        return out
+
+
+def colour_matrices(tuning):
+    tables = [t for t in tuning.tables('mod_cc13_cct_data', 72) if len(t) >= 3]
+    if not tables:
+        raise ValueError('no colour matrices')
+    # ordered from bright to dark. Prefer the one for normal light if there are three.
+    out = []
+    for z in tables[1] if len(tables) >= 3 else tables[0]:
+        low, high, m = z[0], z[2], z[4:13]
+        ct = min(3000, high) if low < 2000 else 7500 if high >= 9000 else (low + high) / 2
+        sums = [sum(m[r * 3:r * 3 + 3]) for r in range(3)]
+        if not all(0.8 < s < 1.2 for s in sums) or not all(abs(v) < 5 for v in m) or not all(m[i] > 1 for i in (0, 4, 8)):
+            raise ValueError('implausible colour matrix')
+        out.append((int(ct), [m[r * 3 + c] / sums[r] for r in range(3) for c in range(3)]))
+    if [c[0] for c in out] != sorted({c[0] for c in out}):
+        raise ValueError('implausible colour temperatures')
+    return out
+
+
+def fit_shading(tables, size):
+    """Least squares fit of 1 + a r^2 + b r^4 + c r^6 (r = 1 in the corners) to 17x13 gain tables"""
+    w, h = size
+    gains = [sum(v) / len(v) for v in zip(*tables)]
+    if not all(0.9 < g < 10 for g in gains):
+        raise ValueError('implausible lens shading')
+    lowest, points = min(gains), []
+    for j in range(13):
+        for i in range(17):
+            x, y = (i / 16 - 0.5) * w, (j / 12 - 0.5) * h
+            points.append(((x * x + y * y) * 4 / (w * w + h * h), gains[j * 17 + i] / lowest))
+    m = [[0.0] * 4 for _ in range(3)]
+    for r, g in points:
+        b = [r / g, r * r / g, r ** 3 / g, (g - 1) / g]
+        for i in range(3):
+            for k in range(4):
+                m[i][k] += b[i] * b[k]
+    for i in range(3):
+        p = max(range(i, 3), key=lambda k: abs(m[k][i]))
+        m[i], m[p] = m[p], m[i]
+        for k in range(3):
+            if k != i:
+                f = m[k][i] / m[i][i]
+                m[k] = [a - f * b for a, b in zip(m[k], m[i])]
+    k = [m[i][3] / m[i][i] for i in range(3)]
+    if sum(abs((1 + k[0] * r + k[1] * r * r + k[2] * r ** 3) / g - 1) for r, g in points) / len(points) > 0.08:
+        raise ValueError('lens shading is not radial')
+    return k
+
+
+def lens_shading(tuning, size):
+    # The first tables are for photos and previews, the same number for video follows. Ordered from bright to dark.
+    tables = tuning.tables('mod_lsc34_cct_data', 3568)
+    tables = tables[:max(len(tables) // 2, 1)]
+    if not tables:
+        raise ValueError('no lens shading')
+    out = {}
+    for name, zones in (('bright', tables[0]), ('dark', tables[-1])):
+        # four words of colour temperatures, then R, Gr, Gb, B with 221 gains and one word of padding each
+        channel = lambda c: [z[4 + c * 222:4 + c * 222 + 221] for z in zones]
+        out[name] = {'r': fit_shading(channel(0), size), 'g': fit_shading(channel(1) + channel(2), size),
+                     'b': fit_shading(channel(3), size)}
+    return out
+
+
+def pick_tuning(factory, sensor, module):
+    """The calibration ChromeOS uses for this camera module, or its default for this sensor"""
+    candidates = ([module] if module else []) + ['default_' + sensor]
+    tuned = {os.path.basename(p)[len('com.qti.tuned.'):-4]: p for p in glob.glob(factory + '/com.qti.tuned.*.bin')}
+    for c in candidates:
+        for path in glob.glob(factory + '/com.qti.sensormodule.*.bin'):
+            data = open(path, 'rb').read()
+            name = os.path.basename(path)[len('com.qti.sensormodule.'):-4]
+            # e.g. su_ov8856.bin describes SU_OV8856_85B5
+            if name.lower() != c.lower() and not re.search(rb'(?<![A-Za-z0-9_])%s\0' % re.escape(c.upper().encode()), data):
+                continue
+            words = {w.decode() for w in re.findall(rb'[A-Za-z0-9_]{4,}', data)}
+            found = sorted((n for n in tuned if n in words and sensor in n), key=len)
+            if found:
+                return c, found[-1], tuned[found[-1]]
+    raise ValueError('no calibration for this camera')
+
+
+def convert(sensor, factory, eeprom):
+    info = SENSORS[sensor]
+    module, white = parse_eeprom(sensor, eeprom)
+    module, name, path = pick_tuning(factory, sensor, module)
+    tuning = Chromatix(path)
+    matrices, shading = colour_matrices(tuning), lens_shading(tuning, info['size'])
+    numbers = lambda v: '[ ' + ', '.join('%.4f' % x for x in v) + ' ]'
+    y = ['# Generated by duet5-camera-tuning, changes will be lost.',
+         '# Colours and lens shading: ChromeOS calibration "%s" for camera module %s.' % (name, module),
+         '# White balance: ' + ('EEPROM of this camera.' if white else 'typical values, the camera EEPROM was not readable.'),
+         '%YAML 1.1', '---', 'version: 1', 'algorithms:',
+         '  - BlackLevel:', '      blackLevel: 4096',
+         '  - Awb:', '      locus:']
+    y += ['        - { ct: %d, rg: %.4f, bg: %.4f }' % p for p in white or info['white']]
+    y += ['  - Ccm:', '      ccms:']
+    for ct, m in matrices:
+        y += ['        - ct: %d' % ct, '          ccm: ' + numbers(m)]
+    y += ['  - Adjust:',
+          '  - Enhance:', '      noiseShot: %.3g' % NOISE[sensor][0], '      noiseRead: %.3g' % NOISE[sensor][1],
+          '      denoise: 1.0', '      temporal: 0.85', '      sharpness: 1.2', '      tone: 0.35', '      lensShading:']
+    for light in ('bright', 'dark'):
+        y += ['        %s:' % light] + ['          %s: %s' % (c, numbers(shading[light][c])) for c in 'rgb']
+    y += ['  - Agc:', '      target: 0.18', '      maxFrameDuration: 66667', '      flickerPeriod: 8333',
+          '      maxDigitalGain: 2.0', '...', '']
+    return '\n'.join(y), 'module %s, calibration %s, white balance from %s' % (module, name, 'EEPROM' if white else 'defaults')
+
+
+def write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + '.new', 'wb') as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + '.new', path)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument('--source')
+    p.add_argument('--state', default='/var/lib/duet5-camera')
+    p.add_argument('--output', default='/usr/local/etc/libcamera/ipa/simple')
+    p.add_argument('--if-needed', action='store_true')
+    a = p.parse_args()
+    factory, stamp = a.state + '/factory', a.state + '/complete'
+    if a.if_needed and os.path.exists(stamp) and open(stamp).read().strip() == str(FORMAT):
+        return 0
+    if a.source or not glob.glob(factory + '/com.qti.tuned.*.bin'):
+        source = a.source or internal_drive()
+        if not source or not os.path.exists(source):
+            log('internal drive not found')
+            return 3
+        if not extract(os.path.realpath(source), factory):
+            log('no ChromeOS camera calibration found on', source)
+            return 3
+    # The EEPROMs are only readable with the camera kernel, so this may succeed on a later start.
+    complete, failed = True, False
+    for sensor in SENSORS:
+        saved = '%s/eeprom-%s.bin' % (a.state, sensor)
+        eeprom = read_eeprom(sensor)
+        if eeprom:
+            write(saved, eeprom)
+        elif os.path.exists(saved):
+            eeprom = open(saved, 'rb').read()
+        complete = complete and bool(eeprom)
+        try:
+            text, summary = convert(sensor, factory, eeprom)
+        except (ValueError, struct.error, IndexError) as e:
+            log('%s: %s, keeping the generic settings' % (sensor, e))
+            failed = True
+            continue
+        write('%s/%s.yaml' % (a.output, sensor), text.encode())
+        log('%s: %s' % (sensor, summary))
+    if complete and not failed:
+        write(stamp, b'%d\n' % FORMAT)
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

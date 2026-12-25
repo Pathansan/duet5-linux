@@ -1,0 +1,13 @@
+[Unit]
+Description=Take the camera calibration from the ChromeOS installation
+After=local-fs.target systemd-udev-trigger.service
+Before=display-manager.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/duet5-camera-tuning --if-needed
+# 3: there is no ChromeOS to read from
+SuccessExitStatus=3
+TimeoutStartSec=60
+PrivateNetwork=yes
+[Install]
+WantedBy=multi-user.target

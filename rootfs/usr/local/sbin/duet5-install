@@ -13,6 +13,9 @@ for c in cgpt sgdisk rsync mkfs.btrfs vtbuild partprobe wipefs; do command -v $c
 cat /sys/class/power_supply/CROS_USBPD_CHARGER*/online 2>/dev/null | grep -q 1 || stop "connect the charger first"
 USED=$(df --output=used -BM / | tail -1 | tr -dc 0-9); SIZE=$(($(blockdev --getsize64 "$T")/1000000))
 [ $((USED+6000)) -lt "$SIZE" ] || stop "not enough space on the internal drive"
+# The camera calibration only exists in ChromeOS. Saved in /var/lib/duet5-camera, it is copied along with the system.
+/usr/local/sbin/duet5-camera-tuning --if-needed || true
+ls /var/lib/duet5-camera/factory/com.qti.tuned.*.bin >/dev/null 2>&1 || echo "WARNING: no camera calibration was found on the internal drive. After erasing it, the cameras will have generic colours."
 echo "This copies ${USED} MB from $SRC to $T ($((SIZE/1000)) GB)."
 echo "EVERYTHING on the internal drive will be erased, including ChromeOS and its files."
 read -rp 'Type ERASE to continue: ' A; [ "$A" = ERASE ] || stop "nothing was changed"
