@@ -19,7 +19,7 @@ Installing to the internal drive **erases ChromeOS and all your files**. Try it 
 | Automatic screen rotation with the keyboard detached | working |
 | Sleep | not tested |
 | Installing this image to the internal drive (`duet5-install`) | not tested yet; an earlier version of the script was used for the first install |
-| Cameras (about 15 fps in dim light; the rear camera cannot focus on close objects yet) | working |
+| Cameras, from image v3 on (pre-release, not yet tested on other devices; about 15 fps in dim light; the rear camera cannot focus on close objects yet) | working |
 | Headset microphone, video output over USB-C | not tested |
 
 Made and used on one homestar rev3 with 4 GB RAM. Other Duet 5 models should work but have not been tried.
