@@ -1,0 +1,10 @@
+[Unit]
+Description=Sync Qualcomm clock controller state for deep sleep
+After=local-fs.target systemd-udev-trigger.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'for d in /sys/devices/platform/soc@0/100000.clock-controller /sys/devices/platform/soc@0/5090000.clock-controller; do [ -w "$d/state_synced" ] && [ "$(cat "$d/state_synced")" = "0" ] && printf 1 > "$d/state_synced"; done; true'
+
+[Install]
+WantedBy=multi-user.target

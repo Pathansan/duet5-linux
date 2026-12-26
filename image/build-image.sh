@@ -43,7 +43,7 @@ echo duet5 > /etc/hostname; printf '127.0.0.1 localhost\n127.0.1.1 duet5\n' > /e
 useradd -m -u 1000 -s /bin/bash -G sudo,video,audio,input,render,netdev,plugdev,bluetooth duet; echo duet:duet | chpasswd; passwd -l root
 mkdir -p /var/lib/sddm; printf '[Last]\nUser=duet\nSession=/usr/share/wayland-sessions/plasma.desktop\n' > /var/lib/sddm/state.conf; chown -R sddm: /var/lib/sddm
 test -f /usr/share/xsessions/plasmax11.desktop; test -f /usr/share/wayland-sessions/plasma.desktop; test -f /usr/share/applications/com.github.maliit.keyboard.desktop
-systemctl enable NetworkManager bluetooth sddm rmtfs qrtr-ns systemd-timesyncd fstrim.timer duet5-firstboot duet5-camera-tuning; systemctl set-default graphical.target
+systemctl enable NetworkManager bluetooth sddm rmtfs qrtr-ns systemd-timesyncd fstrim.timer duet5-firstboot duet5-camera-tuning duet5-sync-state; systemctl set-default graphical.target
 dpkg -l | tail -n +6 | grep -vE '^(ii|hi)' && exit 1; apt-get clean; rm -rf /var/lib/apt/lists/*
 C
 run(){ chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin TERM=dumb "$@" </dev/null; }
